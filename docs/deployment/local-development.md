@@ -2,7 +2,7 @@
 
 Guia para rodar a plataforma CDL no seu computador com Docker + Node.js.
 
-**Última atualização:** 2026-07-04
+**Última atualização:** 2026-12-14
 
 ---
 
@@ -10,7 +10,7 @@ Guia para rodar a plataforma CDL no seu computador com Docker + Node.js.
 
 | Camada | Local | Produção |
 |--------|-------|----------|
-| Frontend | `npm run dev` → :3000 | Netlify (`frontend/`) |
+| Frontend | `npm run dev` → :3000 | **Vercel** projeto `convergegestao` (domínios CDL; código deployado a partir de `convergegestao.com.br`) |
 | API | `npm run dev` → :4000 | aaPanel PM2 (`backend/`) |
 | Postgres CMS | Docker :5432 | Servidor / desabilitado |
 | Firestore | Firebase `sitecdl` | Mesmo projeto (cuidado com dados) |

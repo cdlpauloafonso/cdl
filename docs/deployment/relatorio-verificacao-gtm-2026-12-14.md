@@ -112,7 +112,7 @@ Rotas GTM presentes no código: `router.get('/preview')`, `router.get('/aging')`
 4. **Cron** `billing:collections`.  
 5. **Smoke autenticado** (token admin): prévia O3, aging O8, generate, charge, webhook — não executável sem sessão Firebase + DB válido.  
 6. Task 7 do plano (checklist operacional) ainda **não executada** em produção.  
-7. Durante SSG do frontend houve `fetch failed ECONNREFUSED` (API local down) — páginas geraram mesmo assim; em CI/Netlify garantir envs ou tolerância.
+7. Durante SSG do frontend houve `fetch failed ECONNREFUSED` (API local down) — páginas geraram mesmo assim; em CI/Vercel garantir envs ou tolerância.
 
 ---
 

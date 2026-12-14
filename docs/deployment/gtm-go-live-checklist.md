@@ -5,6 +5,8 @@
 **Tenant piloto:** `cdl-paulo-afonso`  
 **Verificação pré-prod:** [relatorio-verificacao-pre-producao-2026-12-14.md](./relatorio-verificacao-pre-producao-2026-12-14.md)
 
+**Publicação frontend (2026-12-14):** produção (`www.cdlpauloafonso.com`) = Vercel projeto **`convergegestao`**, linked a `elislecio1/convergegestao.com.br`. Último deploy READY com o visual admin do Cássio (`870449a`). O monorepo `cdlpauloafonso/cdl` é espelho/trabalho do tenant; publicar FE exige merge/port no repo Converge (ou religar o projeto Vercel ao `cdl`).
+
 Execute na ordem. Passos destrutivos exigem autorização explícita do responsável.
 
 ---
@@ -16,7 +18,8 @@ Execute na ordem. Passos destrutivos exigem autorização explícita do respons�
 - [ ] `node scripts/grant-tenant-admin.js --tenant=cdl-paulo-afonso <email-admin>`
 - [ ] Publicar `firestore.rules` e `firebase/firestore.rules` (manter iguais)
 - [ ] Env prod: `DEFAULT_TENANT_ID`, `NEXT_PUBLIC_TENANT_ID`, `NEXT_PUBLIC_API_URL`, Asaas, Resend, `DATABASE_URL`
-- [ ] Redeploy API (aaPanel/PM2) + frontend (Netlify/Vercel)
+- [ ] Redeploy API (aaPanel/PM2) + frontend (**Vercel** — projeto `convergegestao`, domínios `www.cdlpauloafonso.com` / `cdlpauloafonso.com`)
+  - **Atenção:** o site público/admin em produção hoje sai do repo GitHub `elislecio1/convergegestao.com.br` (deploy Vercel `convergegestao`), **não** do repo `cdlpauloafonso/cdl`. Push só no `cdl` **não** publica o frontend.
 - [ ] `npm run sync:memberships -- --dry-run` → depois sem dry-run
 - [ ] `npm run billing:generate -- --dry-run` → depois sem dry-run
 - [ ] Webhook Asaas billing testado (sandbox → prod) — namespace separado de inscrição

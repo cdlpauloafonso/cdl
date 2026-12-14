@@ -146,7 +146,7 @@ Detalhe: [15-modulo-financeiro.md](./15-modulo-financeiro.md) · domínio: [../m
 
 ### Etapa 13 — CI/CD
 
-- Pipeline build/test/deploy (Netlify + aaPanel).
+- Pipeline build/test/deploy (Vercel + aaPanel).
 - Lint unificado, typecheck monorepo, smoke tests.
 - Gate para publicar `firestore.rules`.
 
@@ -198,7 +198,7 @@ Itens de infra/deploy do piloto — não bloqueiam Fase C, mas bloqueiam **uso**
 
 - [ ] DNS `apiassas.cdlpauloafonso.com` → aaPanel
 - [ ] SSL + Nginx + PM2 no aaPanel
-- [ ] `NEXT_PUBLIC_API_URL` no Netlify + redeploy
+- [ ] `NEXT_PUBLIC_API_URL` no Vercel + redeploy
 - [ ] Webhook Asaas registrado e testado
 - [ ] Publicar `firestore.rules` (incl. `inscriptionLimitValue` e coleções billing)
 - [ ] Plano Blaze Firebase se cota diária estourar
