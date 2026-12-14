@@ -1,0 +1,302 @@
+// =============================================================================
+// RASCUNHO — Multi-tenant SaaS (NÃO USAR EM PRODUÇÃO)
+// =============================================================================
+//
+// Este arquivo NÃO é lido pelo Prisma CLI. O schema ativo permanece schema.prisma.
+//
+// Quando aprovado para implementação:
+//   1. Mesclar modelos em schema.prisma OU usar prismaSchemaFolder
+//   2. prisma migrate dev em ambiente de staging
+//   3. Seed Institution CDL + TenantDomain
+//   4. Backfill Firestore tenantId
+//
+// Ver: docs/architecture/data-model.md
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---- Enums ----
+
+enum InstitutionStatus {
+  active
+  trial
+  suspended
+  cancelled
+}
+
+enum TenantDomainSurface {
+  public      // www — site institucional
+  admin       // admin. — painel white-label
+  api         // api. — backend e webhooks
+  associate   // associado. — portal do associado (futuro)
+  platform    // platform. — superadmin Converge (sem institutionId)
+  staging     // homologação
+}
+
+enum TenantDomainStatus {
+  pending     // cadastrado, aguardando DNS
+  verifying   // checagem automática em andamento
+  active      // DNS + SSL OK, em produção
+  failed      // verificação falhou
+  disabled    // desativado manualmente
+}
+
+enum TenantDomainKind {
+  custom           // domínio do cliente (www.cliente.com.br)
+  platform_subdomain // cliente.convergegestao.com.br (trial)
+}
+
+enum MembershipStatus {
+  invited
+  active
+  removed
+}
+
+enum PlatformUserStatus {
+  active
+  disabled
+}
+
+enum TenantModuleKey {
+  cms
+  associates
+  billing
+  collections
+  events
+  certificates
+  credentialing
+  integrations
+  reports
+}
+
+enum SubscriptionStatus {
+  active
+  past_due
+  cancelled
+  trialing
+}
+
+// ---- Núcleo SaaS ----
+
+model Institution {
+  id          String            @id @default(cuid())
+  tenantId    String            @unique
+  legalName   String
+  tradeName   String
+  document    String?           @unique
+  status      InstitutionStatus @default(trial)
+  timezone    String            @default("America/Bahia")
+  locale      String            @default("pt-BR")
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  createdBy   String?
+  updatedBy   String?
+  deletedAt   DateTime?
+
+  domains       TenantDomain[]
+  modules       TenantModule[]
+  settings      TenantSetting[]
+  memberships   UserTenantMembership[]
+  roles         Role[]
+  auditLogs     AuditLog[]
+  subscriptions TenantSubscription[]
+
+  @@index([status])
+  @@map("institutions")
+}
+
+model TenantDomain {
+  id                 String               @id @default(cuid())
+  /// Null apenas para hosts da plataforma (surface = platform)
+  institutionId      String?
+  host               String               @unique
+  surface            TenantDomainSurface
+  kind               TenantDomainKind     @default(custom)
+  isPrimary          Boolean              @default(false)
+  /// Apex ou alias → host canônico (ex.: cdlpauloafonso.com → www.cdlpauloafonso.com)
+  redirectToHost     String?
+  status             TenantDomainStatus   @default(pending)
+  /// Token para registro TXT _converge-verify.{host} ou subdomínio
+  verificationToken  String?
+  verifiedAt         DateTime?
+  sslProvisionedAt   DateTime?
+  lastCheckedAt      DateTime?
+  failureReason      String?              @db.Text
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  createdBy          String?
+
+  institution Institution? @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@index([institutionId, surface, isPrimary])
+  @@index([status])
+  @@map("tenant_domains")
+}
+
+model TenantModule {
+  id            String          @id @default(cuid())
+  institutionId String
+  module        TenantModuleKey
+  enabled       Boolean         @default(false)
+  limits        Json?
+  enabledAt     DateTime?
+  disabledAt    DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@unique([institutionId, module])
+  @@map("tenant_modules")
+}
+
+model TenantSetting {
+  id            String   @id @default(cuid())
+  institutionId String
+  key           String
+  value         String   @db.Text
+  updatedAt     DateTime @updatedAt
+  updatedBy     String?
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@unique([institutionId, key])
+  @@map("tenant_settings")
+}
+
+model PlatformUser {
+  id              String             @id @default(cuid())
+  firebaseUid     String?            @unique
+  email           String             @unique
+  name            String?
+  isPlatformAdmin Boolean            @default(false)
+  status          PlatformUserStatus @default(active)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  lastLoginAt     DateTime?
+
+  memberships UserTenantMembership[]
+
+  @@map("platform_users")
+}
+
+model UserTenantMembership {
+  id            String           @id @default(cuid())
+  userId        String
+  institutionId String
+  roleId        String
+  status        MembershipStatus @default(invited)
+  invitedAt     DateTime?
+  joinedAt      DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  createdBy     String?
+
+  user        PlatformUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  institution Institution  @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  role        Role         @relation(fields: [roleId], references: [id])
+
+  @@unique([userId, institutionId])
+  @@index([institutionId, status])
+  @@map("user_tenant_memberships")
+}
+
+model Permission {
+  id          String  @id @default(cuid())
+  key         String  @unique
+  module      String
+  description String?
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model Role {
+  id            String  @id @default(cuid())
+  institutionId String?
+  key           String
+  name          String
+  isSystem      Boolean @default(false)
+
+  institution Institution?         @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  permissions RolePermission[]
+  members     UserTenantMembership[]
+
+  @@unique([institutionId, key])
+  @@map("roles")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model AuditLog {
+  id            String   @id @default(cuid())
+  institutionId String?
+  userId        String?
+  action        String
+  resourceType  String
+  resourceId    String?
+  metadata      Json?
+  ipAddress     String?
+  userAgent     String?  @db.Text
+  createdAt     DateTime @default(now())
+
+  institution Institution? @relation(fields: [institutionId], references: [id], onDelete: SetNull)
+
+  @@index([institutionId, createdAt])
+  @@index([resourceType, resourceId])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  key       String   @id
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+
+  @@map("system_settings")
+}
+
+model TenantSubscription {
+  id                 String             @id @default(cuid())
+  institutionId      String
+  planKey            String
+  status             SubscriptionStatus @default(trialing)
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@index([institutionId, status])
+  @@map("tenant_subscriptions")
+}
+
+// ---- Seed CDL (referência) ----
+//
+// TenantDomain após INSERT Institution:
+//   www.cdlpauloafonso.com     surface=public  isPrimary=true  status=active
+//   cdlpauloafonso.com         surface=public  redirectTo=www  status=active
+//   apiassas.cdlpauloafonso.com surface=api    isPrimary=true  status=active
+//   admin.cdlpauloafonso.com     surface=admin  (meta pós-Etapa 11)
+//
+// Ver: docs/implementation/12-superadmin-onboarding.md
+// Page, News, Director, Service, ContactMessage, SiteSetting, About, User
+// Migração: adicionar institutionId + @@unique([institutionId, slug])

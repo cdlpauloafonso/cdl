@@ -1,0 +1,29 @@
+{
+  "name": "cdl-platform",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Plataforma SaaS multi-instituição — monorepo (legado: frontend/ + backend/)",
+  "scripts": {
+    "dev:web": "npm run dev --prefix frontend",
+    "dev:api": "npm run dev --prefix backend",
+    "dev": "echo \"Use npm run dev:web e npm run dev:api em terminais separados\"",
+    "build:web": "npm run build --prefix frontend",
+    "build:api": "npm run build --prefix backend",
+    "build": "npm run build:api && npm run build:web",
+    "lint:web": "npm run lint --prefix frontend",
+    "typecheck:web": "npx tsc --noEmit --project frontend/tsconfig.json",
+    "typecheck:api": "npm run build --prefix backend",
+    "typecheck": "npm run typecheck:api && npm run typecheck:web",
+    "typecheck:core": "npx --prefix backend tsc --noEmit -p packages/core/tsconfig.json",
+    "backfill:tenant": "node scripts/backfill-tenant-associates.mjs",
+    "migrate:planos": "node scripts/migrate-planos-associate-plan.mjs",
+    "sync:memberships": "node scripts/sync-memberships-from-associados.mjs",
+    "billing:generate": "node scripts/generate-monthly-invoices.mjs",
+    "billing:collections": "npm run billing:collections --prefix backend",
+    "setup:platform-admin": "node scripts/setup-platform-admin.js",
+    "lint": "echo \"Lint unificado na Etapa 13 — use npm run lint:web por enquanto\""
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

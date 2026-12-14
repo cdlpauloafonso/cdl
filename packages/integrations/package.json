@@ -1,0 +1,15 @@
+{
+  "name": "@cdl/integrations",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Módulo Integrações e Interações — providers, webhooks, conciliação",
+  "exports": {
+    ".": "./src/index.ts",
+    "./core": "./src/core/index.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.9.0",
+    "typescript": "^5.6.3"
+  }
+}

@@ -1,0 +1,354 @@
+import type { MembershipInvoice as InvoiceRow, MembershipInvoiceStatus } from '@prisma/client';
+import { prisma } from '../../lib/prisma.js';
+import { getAdminFirestore } from '../../lib/firebase-admin.js';
+import type { MembershipInvoiceRecord } from './types.js';
+import { listMemberships } from './membership-repository.js';
+import { writeAuditLog } from './audit-log.js';
+import { isUniqueConstraintError, parseDateOnly, toDateOnlyString } from './prisma-utils.js';
+
+function toRecord(row: InvoiceRow): MembershipInvoiceRecord {
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    membershipId: row.membershipId,
+    associateId: row.associateId,
+    associateName: row.associateName,
+    billingPeriod: row.billingPeriod,
+    amountCents: row.amountCents,
+    dueDate: toDateOnlyString(row.dueDate)!,
+    status: row.status,
+    paidAt: toDateOnlyString(row.paidAt),
+    description: row.description,
+  };
+}
+
+/** Competência YYYY-MM → vencimento no dia 10 do mesmo mês. */
+export function dueDateForBillingPeriod(billingPeriod: string): string {
+  const [y, m] = billingPeriod.split('-').map(Number);
+  if (!y || !m) throw new Error('Competência inválida (use YYYY-MM).');
+  return `${y}-${String(m).padStart(2, '0')}-10`;
+}
+
+export function currentBillingPeriod(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export async function findInvoiceByMembershipPeriod(
+  tenantId: string,
+  membershipId: string,
+  billingPeriod: string,
+): Promise<MembershipInvoiceRecord | null> {
+  const row = await prisma.membershipInvoice.findUnique({
+    where: { tenantId_membershipId_billingPeriod: { tenantId, membershipId, billingPeriod } },
+  });
+  return row ? toRecord(row) : null;
+}
+
+export async function listInvoices(
+  tenantId: string,
+  filters?: {
+    associateId?: string;
+    status?: MembershipInvoiceStatus;
+    billingPeriod?: string;
+    membershipId?: string;
+  },
+): Promise<MembershipInvoiceRecord[]> {
+  const rows = await prisma.membershipInvoice.findMany({
+    where: {
+      tenantId,
+      ...(filters?.associateId ? { associateId: filters.associateId } : {}),
+      ...(filters?.status ? { status: filters.status } : {}),
+      ...(filters?.billingPeriod ? { billingPeriod: filters.billingPeriod } : {}),
+      ...(filters?.membershipId ? { membershipId: filters.membershipId } : {}),
+    },
+    orderBy: [{ billingPeriod: 'desc' }, { dueDate: 'desc' }],
+  });
+  return rows.map(toRecord);
+}
+
+export async function getInvoiceById(
+  tenantId: string,
+  id: string,
+): Promise<MembershipInvoiceRecord | null> {
+  const row = await prisma.membershipInvoice.findFirst({ where: { id, tenantId } });
+  return row ? toRecord(row) : null;
+}
+
+// Catálogo de planos permanece no Firestore (fora do escopo desta migração).
+async function resolvePlanAmountCents(planId: string, fallback?: number): Promise<number> {
+  if (fallback != null && fallback > 0) return fallback;
+
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+
+  const planSnap = await db.collection('planos').doc(planId).get();
+  if (!planSnap.exists) throw new Error(`Plano ${planId} não encontrado.`);
+  const data = planSnap.data()!;
+  if (typeof data.amountCents === 'number' && data.amountCents > 0) return data.amountCents;
+
+  const preco = String(data.preco ?? '0');
+  const cleaned = preco.replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
+  const val = parseFloat(cleaned);
+  if (!Number.isFinite(val) || val <= 0) return 0;
+  return Math.round(val * 100);
+}
+
+export async function createInvoiceForMembership(input: {
+  tenantId: string;
+  membershipId: string;
+  associateId: string;
+  associateName?: string;
+  planId: string;
+  amountCents?: number;
+  billingPeriod: string;
+  status?: MembershipInvoiceStatus;
+}): Promise<MembershipInvoiceRecord | null> {
+  const existing = await findInvoiceByMembershipPeriod(
+    input.tenantId,
+    input.membershipId,
+    input.billingPeriod,
+  );
+  if (existing) return null;
+
+  const amountCents = await resolvePlanAmountCents(input.planId, input.amountCents);
+  if (amountCents <= 0) {
+    throw new Error(`Valor da mensalidade inválido para membership ${input.membershipId}.`);
+  }
+
+  const dueDate = dueDateForBillingPeriod(input.billingPeriod);
+
+  try {
+    const row = await prisma.membershipInvoice.create({
+      data: {
+        tenantId: input.tenantId,
+        membershipId: input.membershipId,
+        associateId: input.associateId,
+        associateName: input.associateName,
+        billingPeriod: input.billingPeriod,
+        amountCents,
+        dueDate: parseDateOnly(dueDate),
+        status: input.status ?? 'open',
+        description: `Mensalidade ${input.billingPeriod}`,
+      },
+    });
+    return toRecord(row);
+  } catch (err) {
+    // Corrida concorrente com a constraint única (tenantId, membershipId, billingPeriod).
+    if (isUniqueConstraintError(err)) return null;
+    throw err;
+  }
+}
+
+export type GenerateInvoicesResult = {
+  billingPeriod: string;
+  created: number;
+  skipped: number;
+  errors: string[];
+  invoiceIds: string[];
+};
+
+export async function generateMonthlyInvoices(
+  tenantId: string,
+  billingPeriod?: string,
+  membershipIds?: string[],
+): Promise<GenerateInvoicesResult> {
+  const period = billingPeriod ?? currentBillingPeriod();
+  if (!/^\d{4}-\d{2}$/.test(period)) {
+    throw new Error('Competência inválida (use YYYY-MM).');
+  }
+
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+
+  const memberships = await listMemberships(tenantId, { status: 'active' });
+  const targets = membershipIds?.length
+    ? memberships.filter((m) => membershipIds.includes(m.id))
+    : memberships;
+
+  const result: GenerateInvoicesResult = {
+    billingPeriod: period,
+    created: 0,
+    skipped: 0,
+    errors: [],
+    invoiceIds: [],
+  };
+
+  for (const membership of targets) {
+    try {
+      const associateSnap = await db.collection('associados').doc(membership.associateId).get();
+      const associateName = associateSnap.exists
+        ? String(
+            associateSnap.data()?.empresa ??
+              associateSnap.data()?.razao_social ??
+              associateSnap.data()?.nome ??
+              '',
+          )
+        : undefined;
+
+      const invoice = await createInvoiceForMembership({
+        tenantId,
+        membershipId: membership.id,
+        associateId: membership.associateId,
+        associateName,
+        planId: membership.planId,
+        amountCents: membership.amountCents ?? undefined,
+        billingPeriod: period,
+      });
+
+      if (!invoice) {
+        result.skipped += 1;
+        continue;
+      }
+
+      await prisma.membership.update({
+        where: { id: membership.id },
+        data: { nextBillingPeriod: period },
+      });
+
+      result.created += 1;
+      result.invoiceIds.push(invoice.id);
+    } catch (err) {
+      result.errors.push(`${membership.id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  return result;
+}
+
+export async function markInvoiceOverdue(tenantId: string): Promise<number> {
+  const today = parseDateOnly(new Date().toISOString().slice(0, 10));
+  const { count } = await prisma.membershipInvoice.updateMany({
+    where: { tenantId, status: 'open', dueDate: { lt: today } },
+    data: { status: 'overdue' },
+  });
+  return count;
+}
+
+export async function markInvoicePaidManual(input: {
+  tenantId: string;
+  invoiceId: string;
+  paidAt: string;
+  userId: string;
+  userEmail?: string;
+  reason?: string;
+}): Promise<MembershipInvoiceRecord> {
+  const invoice = await getInvoiceById(input.tenantId, input.invoiceId);
+  if (!invoice) throw new Error('Fatura não encontrada.');
+  if (invoice.status === 'paid') throw new Error('Fatura já está quitada.');
+  if (invoice.status === 'cancelled') throw new Error('Fatura cancelada não pode ser quitada.');
+
+  const paidAt = input.paidAt.slice(0, 10);
+  const row = await prisma.membershipInvoice.update({
+    where: { id: invoice.id },
+    data: { status: 'paid', paidAt: parseDateOnly(paidAt) },
+  });
+
+  await writeAuditLog({
+    tenantId: input.tenantId,
+    action: 'billing.invoice.mark_paid',
+    entityType: 'membershipInvoice',
+    entityId: invoice.id,
+    userId: input.userId,
+    userEmail: input.userEmail,
+    metadata: {
+      source: 'manual',
+      paidAt,
+      reason: input.reason ?? '',
+      amountCents: invoice.amountCents,
+      billingPeriod: invoice.billingPeriod,
+      associateId: invoice.associateId,
+    },
+  });
+
+  return toRecord(row);
+}
+
+/** Baixa automática via webhook Asaas (Fase C). */
+export async function markInvoicePaidFromWebhook(input: {
+  tenantId: string;
+  invoiceId: string;
+  paidAt: string;
+  externalPaymentId?: string;
+  eventId?: string;
+}): Promise<MembershipInvoiceRecord> {
+  const invoice = await getInvoiceById(input.tenantId, input.invoiceId);
+  if (!invoice) throw new Error('Fatura não encontrada.');
+  if (invoice.status === 'paid') return invoice;
+
+  const paidAt = input.paidAt.slice(0, 10);
+  const row = await prisma.membershipInvoice.update({
+    where: { id: invoice.id },
+    data: { status: 'paid', paidAt: parseDateOnly(paidAt) },
+  });
+
+  await writeAuditLog({
+    tenantId: input.tenantId,
+    action: 'billing.invoice.mark_paid',
+    entityType: 'membershipInvoice',
+    entityId: invoice.id,
+    userId: 'asaas-webhook',
+    metadata: {
+      source: 'webhook',
+      paidAt,
+      externalPaymentId: input.externalPaymentId ?? '',
+      eventId: input.eventId ?? '',
+      amountCents: invoice.amountCents,
+    },
+  });
+
+  return toRecord(row);
+}
+
+/** Baixa via conciliação bancária (Fase E / Módulo Financeiro). */
+export async function markInvoicePaidFromReconciliation(input: {
+  tenantId: string;
+  invoiceId: string;
+  paidAt: string;
+  userId: string;
+  userEmail?: string;
+  reconciliationId: string;
+  matchId: string;
+  confidence: string;
+  source: string;
+  fileName?: string;
+  bankReference?: string;
+  reason?: string;
+}): Promise<MembershipInvoiceRecord> {
+  const invoice = await getInvoiceById(input.tenantId, input.invoiceId);
+  if (!invoice) throw new Error('Fatura não encontrada.');
+  if (invoice.status === 'paid') throw new Error('Fatura já está quitada.');
+  if (invoice.status === 'cancelled') throw new Error('Fatura cancelada não pode ser quitada.');
+
+  const paidAt = input.paidAt.slice(0, 10);
+  const row = await prisma.membershipInvoice.update({
+    where: { id: invoice.id },
+    data: { status: 'paid', paidAt: parseDateOnly(paidAt) },
+  });
+
+  await writeAuditLog({
+    tenantId: input.tenantId,
+    action: 'billing.invoice.mark_paid',
+    entityType: 'membershipInvoice',
+    entityId: invoice.id,
+    userId: input.userId,
+    userEmail: input.userEmail,
+    metadata: {
+      source: 'reconciliation',
+      paidAt,
+      reason: input.reason ?? '',
+      amountCents: invoice.amountCents,
+      billingPeriod: invoice.billingPeriod,
+      associateId: invoice.associateId,
+      reconciliationId: input.reconciliationId,
+      matchId: input.matchId,
+      confidence: input.confidence,
+      reconciliationSource: input.source,
+      fileName: input.fileName ?? '',
+      bankReference: input.bankReference ?? '',
+    },
+  });
+
+  return toRecord(row);
+}

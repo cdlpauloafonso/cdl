@@ -1,0 +1,39 @@
+---
+description: Prisma, PostgreSQL e Firestore
+globs: backend/prisma/**/*,**/firestore.rules,firebase/**/*
+alwaysApply: false
+---
+
+# Banco de dados
+
+## PostgreSQL + Prisma (CMS legado)
+
+- Schema: `backend/prisma/schema.prisma`
+- Modelos: User, Page, News, Director, Service, ContactMessage, SiteSetting
+- Migrações atualmente **ignoradas no Git** — cuidado com drift entre ambientes.
+- Futuro: adicionar `tenantId` em modelos operacionais SaaS.
+
+Comandos locais:
+
+```bash
+cd backend && npx prisma generate && npx prisma db push
+```
+
+## Firestore (dados dinâmicos)
+
+- Projeto atual: `sitecdl` (single-tenant até migração).
+- Publicar rules: **ambos** `firestore.rules` e `firebase/firestore.rules`.
+- Coleções críticas: `campaigns`, `inscricoes`, `associados`, `integrations`.
+
+## Campos obrigatórios (entidades novas)
+
+```
+tenantId, createdAt, updatedAt, createdBy, updatedBy, deletedAt (se soft delete)
+```
+
+## Queries
+
+- Sempre filtrar por `tenantId` quando existir.
+- Admin SDK no backend para bypass controlado de rules.
+
+Não misturar regras de negócio de banco no frontend.

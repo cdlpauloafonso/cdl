@@ -14,12 +14,21 @@ import upload from './routes/upload.js';
 import about from './routes/about.js';
 import nossaCidade from './routes/nossa-cidade.js';
 import asaas from './routes/asaas.js';
+import sicoob from './routes/sicoob.js';
 import publicInscriptions from './routes/public-inscriptions.js';
 import credentialing from './routes/credentialing.js';
 import certificates from './routes/certificates.js';
 import resendIntegration from './routes/resend-integration.js';
+import comunicachatIntegration from './routes/comunicachat-integration.js';
 import adminCampaigns from './routes/admin-campaigns.js';
+import adminAssociates from './routes/admin-associates.js';
+import adminBilling from './routes/admin-billing.js';
+import adminFinance from './routes/admin-finance.js';
+import adminIntegrations from './routes/admin-integrations.js';
+import platformTenants from './routes/platform-tenants.js';
+import publicBilling from './routes/public-billing.js';
 import { getCertificateEmailEffectiveConfig } from './lib/certificate-email/effective-config.js';
+import { getComunicaChatEffectiveConfig } from './lib/comunicachat/effective-config.js';
 
 
 const app = express();
@@ -46,10 +55,18 @@ app.use('/api/settings', settings);
 app.use('/api/upload', upload);
 app.use('/api/about', about);
 app.use('/api/asaas', asaas);
+app.use('/api/sicoob', sicoob);
 app.use('/api/resend', resendIntegration);
+app.use('/api/comunicachat', comunicachatIntegration);
 app.use('/api/public', publicInscriptions);
+app.use('/api/public/billing', publicBilling);
 app.use('/api', credentialing);
 app.use('/api/admin/campaigns', adminCampaigns);
+app.use('/api/admin/associates', adminAssociates);
+app.use('/api/admin/billing', adminBilling);
+app.use('/api/admin/finance', adminFinance);
+app.use('/api/admin/integrations', adminIntegrations);
+app.use('/api/platform', platformTenants);
 // Montado em /api/events para não interceptar /api/asaas/* com authMiddleware global
 app.use('/api/events', certificates);
 
@@ -72,5 +89,18 @@ app.listen(PORT, async () => {
     );
   } catch {
     console.warn('[certificate-email] Não foi possível verificar configuração Resend.');
+  }
+  try {
+    const wa = await getComunicaChatEffectiveConfig();
+    const waStatus = wa.providerReady
+      ? wa.enabled
+        ? 'ativo'
+        : 'desativado (COMUNICACHAT_ENABLED=false ou módulo off)'
+      : 'sem credenciais';
+    console.log(
+      `[comunicachat] WhatsApp: ${waStatus} · bot=${wa.channelId || '—'} · origem=${wa.source}`,
+    );
+  } catch {
+    console.warn('[comunicachat] Não foi possível verificar configuração ComunicaChat.');
   }
 });

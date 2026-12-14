@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { apiGet } from '@/lib/api';
+import { listAssociadosForAdmin } from '@/lib/associates-admin-api';
 import {
   listNews,
   listCarouselSlides,
   listAgendamentos,
-  getAssociados,
   listCampaigns,
   listBeneficiosParceiros,
   type Agendamento,
@@ -62,7 +62,7 @@ export default function AdminDashboardPage() {
       .catch(() => []);
 
     // Mesma regra da lista de associados (statusResumo): sem campo status conta como ativo
-    const associadosPromise = getAssociados()
+    const associadosPromise = listAssociadosForAdmin()
       .then((associados) => {
         setAssociadosBusca(associados);
         let ativos = 0;

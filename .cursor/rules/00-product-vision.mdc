@@ -1,0 +1,17 @@
+---
+description: Visão de produto SaaS multi-instituição — CDL é o primeiro tenant
+alwaysApply: true
+---
+
+# Visão de produto
+
+Este projeto evolui de site da **CDL Paulo Afonso** para **plataforma SaaS multi-instituição**.
+
+- A CDL é o **primeiro tenant (cliente piloto)**, não regra fixa do sistema.
+- Toda regra nova deve ser **genérica e parametrizada** por tenant/config.
+- Módulos ativáveis por instituição (CMS, associados, billing, eventos, certificados, integrações).
+- Produto comercializável para CDLs, associações, sindicatos, igrejas e realizadores de evento.
+
+Antes de mudanças amplas, leia `AGENTS.md` e `docs/architecture/product-vision.md`.
+
+**Commit e push:** somente quando o responsável pedir e autorizar explicitamente.

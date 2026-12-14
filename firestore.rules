@@ -16,6 +16,27 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    // Superadmin da plataforma SaaS — leitura própria para fallback no login
+    match /platformAdmins/{adminId} {
+      allow get: if request.auth != null && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Licenças de módulos por tenant — somente backend (Admin SDK)
+    match /tenantModuleLicenses/{licenseId} {
+      allow read, write: if false;
+    }
+
+    // Vínculo admin↔tenant (quem pode gerenciar credenciais de qual instituição) — somente backend
+    match /tenantAdmins/{membershipId} {
+      allow read, write: if false;
+    }
+
+    // Cadastro de instituições (tenants) — somente backend
+    match /tenants/{tenantId} {
+      allow read, write: if false;
+    }
+
     // ---- Eventos / campanhas: inscrição (registrationConfig + documentMode) ----
 
     function isValidExternalRegistrationConfig(rc) {
@@ -615,6 +636,59 @@ service cloud.firestore {
     // Planos de associados (gestão interna): apenas admin
     match /planos/{planoId} {
       allow get, list, create, update, delete: if isAdmin();
+    }
+
+    // Mensalidades e faturas (Fase B): somente admin no cliente; escrita preferencial via API Admin SDK
+    match /memberships/{membershipId} {
+      allow get, list, create, update, delete: if isAdmin();
+    }
+
+    match /membershipInvoices/{invoiceId} {
+      allow get, list, create, update, delete: if isAdmin();
+    }
+
+    // Auditoria: leitura admin; escrita apenas backend (Admin SDK ignora rules)
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /paymentCharges/{chargeId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /billingWebhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /collectionRules/{tenantId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /collectionTimeline/{entryId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /paymentAccessTokens/{tokenId} {
+      allow read, write: if false;
+    }
+
+    match /bankReconciliations/{reconciliationId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /reconciliationLines/{lineId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /reconciliationMatches/{matchId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     // Integrações (credenciais sensíveis: Asaas etc.).

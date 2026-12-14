@@ -1,0 +1,34 @@
+---
+description: Segurança, LGPD, segredos e dados pessoais
+alwaysApply: true
+---
+
+# Segurança e LGPD
+
+## Dados pessoais — não expor publicamente
+
+CPF, CNPJ, e-mail, telefone, pagamentos, currículos e listas de inscritos **sem necessidade e sem proteção**.
+
+Risco conhecido: `inscricoes` com `list` público no Firestore — não piorar; corrigir com plano.
+
+## Segredos
+
+- Não commitar `.env`, service accounts, API keys, dumps com PII.
+- Não imprimir valores de segredos em chat ou docs.
+- `NEXT_PUBLIC_*` = apenas o que pode ir no bundle do browser.
+- Ver `docs/security/secrets-policy.md`.
+
+## API e produção
+
+- Não retornar stack trace em produção.
+- Não registrar tokens em log.
+- Webhook **sempre** validar assinatura/token quando em produção.
+- Não alterar aaPanel, Netlify ou Firebase Console sem instrução.
+
+## LGPD
+
+- Minimização de dados em mensagens e APIs públicas.
+- Consentimento em formulários de cadastro.
+- Auditoria em ajustes financeiros manuais (futuro).
+
+Ver `docs/ai/ai-safety.md`.

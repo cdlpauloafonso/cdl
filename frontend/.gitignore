@@ -1,0 +1,13 @@
+# Herda regras da raiz; entradas específicas do frontend
+
+.env
+.env.*
+!.env.example
+.env.local
+.env.*.local
+
+.next/
+out/
+build/
+node_modules/
+*.tsbuildinfo

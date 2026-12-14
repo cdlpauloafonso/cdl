@@ -1,0 +1,207 @@
+import { Router } from 'express';
+import { getAdminFirestore } from '../../lib/firebase-admin.js';
+import { resolveTenantId } from '../../lib/tenant.js';
+import {
+  assignManualMatch,
+  confirmReconciliationMatch,
+  getReconciliationDetail,
+  importReconciliationFile,
+  listReconciliationBatches,
+  rejectReconciliationMatch,
+  rerunSuggestMatches,
+} from '../../modules/reconciliation/reconciliation-service.js';
+
+function requireDb(res: import('express').Response) {
+  const db = getAdminFirestore();
+  if (!db) {
+    res.status(503).json({ error: 'Firebase Admin não configurado no servidor.' });
+    return null;
+  }
+  return db;
+}
+
+function getAdmin(req: import('express').Request) {
+  return (req as import('express').Request & { admin?: { uid: string; email?: string } }).admin;
+}
+
+/** Rotas de conciliação bancária — montar em `/reconciliations`. */
+export function createReconciliationRouter(): Router {
+  const router = Router();
+
+  router.get('/', async (req, res) => {
+    if (!requireDb(res)) return;
+    const tenantId = resolveTenantId(req);
+    try {
+      const batches = await listReconciliationBatches(tenantId);
+      res.json({ tenantId, batches, total: batches.length });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao listar conciliações.' });
+    }
+  });
+
+  router.post('/import', async (req, res) => {
+    if (!requireDb(res)) return;
+    const admin = getAdmin(req);
+    if (!admin?.uid) {
+      res.status(401).json({ error: 'Administrador não identificado.' });
+      return;
+    }
+
+    const tenantId = resolveTenantId(req);
+    const body = req.body as {
+      source?: 'ofx' | 'csv';
+      fileName?: string;
+      contentBase64?: string;
+      content?: string;
+      bankCode?: string;
+    };
+
+    const source = body.source;
+    if (source !== 'ofx' && source !== 'csv') {
+      res.status(400).json({ error: 'source deve ser ofx ou csv.' });
+      return;
+    }
+
+    let content = body.content?.trim() ?? '';
+    if (!content && body.contentBase64) {
+      try {
+        content = Buffer.from(body.contentBase64, 'base64').toString('utf-8');
+      } catch {
+        res.status(400).json({ error: 'contentBase64 inválido.' });
+        return;
+      }
+    }
+    if (!content) {
+      res.status(400).json({ error: 'Conteúdo do arquivo é obrigatório.' });
+      return;
+    }
+
+    try {
+      const result = await importReconciliationFile({
+        tenantId,
+        source,
+        fileName: body.fileName?.trim() || `extrato.${source}`,
+        content,
+        bankCode: body.bankCode?.trim(),
+        importedBy: admin.uid,
+      });
+      res.status(201).json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao importar extrato.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  router.get('/:reconciliationId', async (req, res) => {
+    if (!requireDb(res)) return;
+    const tenantId = resolveTenantId(req);
+    const reconciliationId = String(req.params.reconciliationId ?? '').trim();
+    if (!reconciliationId) {
+      res.status(400).json({ error: 'ID inválido.' });
+      return;
+    }
+
+    try {
+      const detail = await getReconciliationDetail(tenantId, reconciliationId);
+      if (!detail) {
+        res.status(404).json({ error: 'Conciliação não encontrada.' });
+        return;
+      }
+      res.json({ tenantId, ...detail });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao carregar conciliação.' });
+    }
+  });
+
+  router.post('/:reconciliationId/suggest-matches', async (req, res) => {
+    if (!requireDb(res)) return;
+    const tenantId = resolveTenantId(req);
+    const reconciliationId = String(req.params.reconciliationId ?? '').trim();
+
+    try {
+      const result = await rerunSuggestMatches(tenantId, reconciliationId);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao sugerir matches.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  router.post('/:reconciliationId/lines/:lineId/match', async (req, res) => {
+    if (!requireDb(res)) return;
+    const admin = getAdmin(req);
+    if (!admin?.uid) {
+      res.status(401).json({ error: 'Administrador não identificado.' });
+      return;
+    }
+
+    const tenantId = resolveTenantId(req);
+    const reconciliationId = String(req.params.reconciliationId ?? '').trim();
+    const lineId = String(req.params.lineId ?? '').trim();
+    const invoiceId = String(req.body?.membershipInvoiceId ?? '').trim();
+
+    if (!invoiceId) {
+      res.status(400).json({ error: 'membershipInvoiceId é obrigatório.' });
+      return;
+    }
+
+    try {
+      const match = await assignManualMatch({
+        tenantId,
+        reconciliationId,
+        lineId,
+        membershipInvoiceId: invoiceId,
+        userId: admin.uid,
+      });
+      res.status(201).json({ ok: true, match });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao vincular.' });
+    }
+  });
+
+  router.post('/:reconciliationId/matches/:matchId/confirm', async (req, res) => {
+    if (!requireDb(res)) return;
+    const admin = getAdmin(req);
+    if (!admin?.uid) {
+      res.status(401).json({ error: 'Administrador não identificado.' });
+      return;
+    }
+
+    const tenantId = resolveTenantId(req);
+    const reconciliationId = String(req.params.reconciliationId ?? '').trim();
+    const matchId = String(req.params.matchId ?? '').trim();
+    const reason = String(req.body?.reason ?? '').trim() || undefined;
+
+    try {
+      const match = await confirmReconciliationMatch({
+        tenantId,
+        reconciliationId,
+        matchId,
+        userId: admin.uid,
+        userEmail: admin.email,
+        reason,
+      });
+      res.json({ ok: true, match });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao confirmar match.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  router.post('/:reconciliationId/matches/:matchId/reject', async (req, res) => {
+    if (!requireDb(res)) return;
+    const tenantId = resolveTenantId(req);
+    const reconciliationId = String(req.params.reconciliationId ?? '').trim();
+    const matchId = String(req.params.matchId ?? '').trim();
+    const reason = String(req.body?.reason ?? '').trim() || undefined;
+
+    try {
+      const match = await rejectReconciliationMatch(tenantId, reconciliationId, matchId, reason);
+      res.json({ ok: true, match });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao rejeitar match.' });
+    }
+  });
+
+  return router;
+}

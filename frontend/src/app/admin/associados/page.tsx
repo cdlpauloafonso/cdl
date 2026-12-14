@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { getAssociados, deleteAssociado, updateAssociado, type Associado } from '@/lib/firestore';
+import { listAssociadosForAdmin, getAssociadoForAdmin } from '@/lib/associates-admin-api';
+import { deleteAssociado, updateAssociado, type Associado } from '@/lib/firestore';
 
 function hasRequiredMissingFields(a: Associado): boolean {
   const isBlank = (v?: string) => !v || !v.trim();
@@ -128,7 +129,7 @@ export default function AdminAssociadosPage() {
 
   const loadAssociados = async () => {
     try {
-      const data = await getAssociados();
+      const data = await listAssociadosForAdmin();
       setAssociados(data);
     } catch (error) {
       console.error('Erro ao carregar associados:', error);
@@ -812,6 +813,16 @@ export default function AdminAssociadosPage() {
                           </svg>
                         </button>
                         <Link
+                          href={`/admin/associados/financeiro?id=${encodeURIComponent(associado.id)}`}
+                          aria-label="Financeiro"
+                          title="Financeiro"
+                          className="inline-flex items-center justify-center rounded-md p-1.5 text-emerald-700 hover:bg-emerald-50"
+                        >
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8V6m0 12v-2m9-4a9 9 0 11-18 0 9 9 0 0118 0z" />
+                          </svg>
+                        </Link>
+                        <Link
                           href={`/admin/associados/editar?id=${encodeURIComponent(associado.id)}`}
                           aria-label="Editar associado"
                           title="Editar"
@@ -1037,6 +1048,16 @@ export default function AdminAssociadosPage() {
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.477 0 8.268 2.943 9.542 7-1.274 4.057-5.065 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                               </svg>
                             </button>
+                            <Link
+                              href={`/admin/associados/financeiro?id=${encodeURIComponent(associado.id)}`}
+                              aria-label="Financeiro"
+                              title="Financeiro"
+                              className="inline-flex items-center justify-center rounded-md p-1.5 text-emerald-700 hover:bg-emerald-50"
+                            >
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8V6m0 12v-2m9-4a9 9 0 11-18 0 9 9 0 0118 0z" />
+                              </svg>
+                            </Link>
                             <Link
                               href={`/admin/associados/editar?id=${encodeURIComponent(associado.id)}`}
                               aria-label="Editar associado"

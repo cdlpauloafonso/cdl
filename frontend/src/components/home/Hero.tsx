@@ -36,7 +36,9 @@ export function Hero() {
           );
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        console.error('Falha ao carregar slides do carrossel:', err);
+      });
   }, []);
 
   return <HeroCarousel slides={slides} autoSlideInterval={5000} />;

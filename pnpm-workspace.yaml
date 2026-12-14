@@ -1,0 +1,11 @@
+# Monorepo CDL Platform
+# Legado ativo: frontend/ e backend/ (npm)
+# Alvo: apps/* e packages/* (pnpm quando migrar)
+#
+# Ver docs/architecture/monorepo-migration-plan.md
+
+packages:
+  - 'frontend'
+  - 'backend'
+  - 'apps/*'
+  - 'packages/*'

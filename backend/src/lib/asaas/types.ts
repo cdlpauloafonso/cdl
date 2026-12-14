@@ -63,9 +63,14 @@ export type AsaasWebhookEvent = {
 };
 
 export const ASAAS_INSCRIPTION_REF_PREFIX = 'cdl:inscription:';
+export const ASAAS_BILLING_REF_PREFIX = 'cdl:billing:';
 
 export function buildInscriptionExternalReference(campaignId: string, inscriptionId: string): string {
   return `${ASAAS_INSCRIPTION_REF_PREFIX}${campaignId}:${inscriptionId}`;
+}
+
+export function buildBillingExternalReference(tenantId: string, invoiceId: string): string {
+  return `${ASAAS_BILLING_REF_PREFIX}${tenantId}:${invoiceId}`;
 }
 
 export function parseInscriptionExternalReference(
@@ -78,5 +83,18 @@ export function parseInscriptionExternalReference(
   return {
     campaignId: rest.slice(0, colon),
     inscriptionId: rest.slice(colon + 1),
+  };
+}
+
+export function parseBillingExternalReference(
+  ref: string | undefined | null,
+): { tenantId: string; invoiceId: string } | null {
+  if (!ref || !ref.startsWith(ASAAS_BILLING_REF_PREFIX)) return null;
+  const rest = ref.slice(ASAAS_BILLING_REF_PREFIX.length);
+  const colon = rest.indexOf(':');
+  if (colon <= 0 || colon >= rest.length - 1) return null;
+  return {
+    tenantId: rest.slice(0, colon),
+    invoiceId: rest.slice(colon + 1),
   };
 }

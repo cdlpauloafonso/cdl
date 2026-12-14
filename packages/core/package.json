@@ -1,0 +1,20 @@
+{
+  "name": "@cdl/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Tipos, utilitários e domínio compartilhado entre apps",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./associates": "./src/associates/types.ts",
+    "./billing": "./src/billing/types.ts",
+    "./collections": "./src/collections/types.ts",
+    "./reconciliation": "./src/reconciliation/types.ts",
+    "./tenant": "./src/tenant/constants.ts",
+    "./associates/plan-utils": "./src/associates/plan-utils.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

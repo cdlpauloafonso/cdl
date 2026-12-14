@@ -1,0 +1,38 @@
+---
+description: Arquitetura atual (frontend/backend) e alvo modular
+alwaysApply: true
+---
+
+# Arquitetura
+
+## Estrutura atual (legado em produção)
+
+```
+frontend/   → Next.js 15, static export (Netlify)
+backend/    → Express + Prisma + Firebase Admin (aaPanel/PM2)
+firebase/   → Firestore rules e indexes
+```
+
+## Princípios
+
+- **Strangler Fig:** não mover `frontend/` → `apps/web` sem plano em `docs/architecture/`.
+- Preservar rotas públicas e URLs em produção.
+- Backend = fonte da verdade para pagamentos, webhooks e writes sensíveis.
+- Firestore + Postgres coexistem: Firestore (dinâmico), Prisma (CMS legado).
+
+## Padrão de módulo alvo (futuro)
+
+```
+routes/ → services/ → repositories/ → schemas/
+```
+
+Integrações externas passam pelo módulo **integrations-interactions**, não espalhadas.
+
+## Arquivos de alto risco
+
+- `frontend/src/lib/firestore.ts` (~2000+ linhas)
+- `firestore.rules` + `firebase/firestore.rules` (manter sincronizados)
+- `backend/src/index.ts` (ordem de rotas)
+- `netlify.toml`
+
+Detalhes: `docs/architecture/overview.md`.

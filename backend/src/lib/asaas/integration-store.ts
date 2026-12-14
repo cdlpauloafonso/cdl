@@ -11,6 +11,7 @@
  */
 import admin from 'firebase-admin';
 import { getAdminFirestore } from '../firebase-admin.js';
+import { protectSecretForStorage, revealSecretFromStorage } from '../integrations/secret-crypto.js';
 
 // Definido localmente para evitar dependência circular com config.ts
 export type AsaasEnvironment = 'sandbox' | 'production';
@@ -39,7 +40,12 @@ export type AsaasIntegrationPublic = {
   source: 'firestore' | 'env' | 'none';
 };
 
-const DOC_PATH = ['integrations', 'asaas'] as const;
+const COLLECTION = 'integrations';
+
+/** Documento por tenant — `integrations/{tenantId}__asaas` (nunca mais um doc global único). */
+function docId(tenantId: string): string {
+  return `${tenantId}__asaas`;
+}
 
 export function maskSecret(value: string | undefined | null): string {
   const raw = typeof value === 'string' ? value.trim() : '';
@@ -51,10 +57,10 @@ export function maskSecret(value: string | undefined | null): string {
   return `${dots}${tail}`;
 }
 
-export async function readAsaasIntegrationDoc(): Promise<AsaasIntegrationDoc | null> {
+export async function readAsaasIntegrationDoc(tenantId: string): Promise<AsaasIntegrationDoc | null> {
   const db = getAdminFirestore();
   if (!db) return null;
-  const snap = await db.collection(DOC_PATH[0]).doc(DOC_PATH[1]).get();
+  const snap = await db.collection(COLLECTION).doc(docId(tenantId)).get();
   if (!snap.exists) return null;
   return (snap.data() as AsaasIntegrationDoc) ?? null;
 }
@@ -69,7 +75,7 @@ export type AsaasIntegrationPatch = Partial<
  * Salva parcialmente. Strings vazias/undefined são ignoradas (não apagam o valor anterior).
  * Para limpar um segredo, use clearAsaasIntegrationSecret().
  */
-export async function writeAsaasIntegrationDoc(patch: AsaasIntegrationPatch): Promise<void> {
+export async function writeAsaasIntegrationDoc(tenantId: string, patch: AsaasIntegrationPatch): Promise<void> {
   const db = getAdminFirestore();
   if (!db) throw new Error('FIREBASE_ADMIN_NOT_CONFIGURED');
 
@@ -86,32 +92,34 @@ export async function writeAsaasIntegrationDoc(patch: AsaasIntegrationPatch): Pr
   };
 
   const sandbox = trimNonEmpty(patch.apiKeySandbox);
-  if (sandbox) data.apiKeySandbox = sandbox;
+  if (sandbox) data.apiKeySandbox = protectSecretForStorage(sandbox);
 
   const production = trimNonEmpty(patch.apiKeyProduction);
-  if (production) data.apiKeyProduction = production;
+  if (production) data.apiKeyProduction = protectSecretForStorage(production);
 
   const webhookToken = trimNonEmpty(patch.webhookToken);
-  if (webhookToken) data.webhookToken = webhookToken;
+  if (webhookToken) data.webhookToken = protectSecretForStorage(webhookToken);
 
   if (Object.keys(data).length === 0) return;
 
+  data.tenantId = tenantId;
   data.updatedAt = admin.firestore.FieldValue.serverTimestamp();
   if (patch.updatedBy) data.updatedBy = patch.updatedBy;
 
-  await db.collection(DOC_PATH[0]).doc(DOC_PATH[1]).set(data, { merge: true });
+  await db.collection(COLLECTION).doc(docId(tenantId)).set(data, { merge: true });
 }
 
 /** Remove um segredo específico do documento (envia explicitamente "limpar"). */
 export async function clearAsaasIntegrationSecret(
+  tenantId: string,
   field: 'apiKeySandbox' | 'apiKeyProduction' | 'webhookToken',
   updatedBy?: string
 ): Promise<void> {
   const db = getAdminFirestore();
   if (!db) throw new Error('FIREBASE_ADMIN_NOT_CONFIGURED');
   await db
-    .collection(DOC_PATH[0])
-    .doc(DOC_PATH[1])
+    .collection(COLLECTION)
+    .doc(docId(tenantId))
     .set(
       {
         [field]: admin.firestore.FieldValue.delete(),
@@ -133,9 +141,9 @@ export function buildIntegrationPublic(
 
   const enabled = typeof doc?.enabled === 'boolean' ? doc.enabled : fallback.enabled;
 
-  const sandbox = doc?.apiKeySandbox || fallback.sandboxKey || '';
-  const production = doc?.apiKeyProduction || fallback.productionKey || '';
-  const webhook = doc?.webhookToken || fallback.webhookToken || '';
+  const sandbox = revealSecretFromStorage(doc?.apiKeySandbox) || fallback.sandboxKey || '';
+  const production = revealSecretFromStorage(doc?.apiKeyProduction) || fallback.productionKey || '';
+  const webhook = revealSecretFromStorage(doc?.webhookToken) || fallback.webhookToken || '';
 
   const updatedAtIso = doc?.updatedAt?.toDate?.().toISOString() ?? null;
   const source: AsaasIntegrationPublic['source'] = doc ? 'firestore' : sandbox || production ? 'env' : 'none';

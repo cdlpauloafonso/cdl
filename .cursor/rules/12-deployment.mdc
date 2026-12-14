@@ -1,0 +1,48 @@
+---
+description: Deploy Netlify (frontend) e aaPanel/PM2 (backend)
+globs: netlify.toml,backend/scripts/**/*,backend/package.json
+alwaysApply: false
+---
+
+# Deploy
+
+## Frontend — Netlify
+
+- Config: `netlify.toml` (base `frontend`, publish `out`)
+- Build: `npm run build` com `output: 'export'`
+- Env: `NEXT_PUBLIC_API_URL` (e demais `NEXT_PUBLIC_*`)
+- Redirects críticos: `/noticias/:slug`, `/institucional/campanhas/inscricao/`
+
+**Não** deploy Netlify sem autorização do responsável.
+
+## Backend — aaPanel + PM2
+
+- Scripts: `backend/scripts/deploy.sh`, `aapanel-deploy-inline.sh`
+- Porta: 4000 (Nginx proxy)
+- Env: `backend/.env` (não versionar) — ver `.env_api.example`
+- Após deploy: `pm2 restart`, verificar `/api/asaas/status`
+
+**Não** executar deploy em produção sem instrução explícita.
+
+## Firebase
+
+Publicar rules de **ambos**:
+- `firestore.rules`
+- `firebase/firestore.rules`
+
+## Checklist pós-deploy API
+
+- `GET /api/asaas/status` → 200
+- Rotas públicas Asaas **não** retornam 401 (versão antiga)
+- `FIREBASE_SERVICE_ACCOUNT_JSON` configurado
+
+## Ambiente local
+
+```bash
+cd backend && npm run dev    # :4000
+cd frontend && npm run dev   # :3000
+```
+
+Docker local: planejado na Etapa 5.
+
+Nunca `git push --force` em `main` sem confirmação.

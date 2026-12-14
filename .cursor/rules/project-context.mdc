@@ -1,8 +1,21 @@
 ---
-description: Este projeto não roda localmente; não instalar Node/npm
-alwaysApply: true
+description: Legado — use 00-product-vision.mdc e AGENTS.md
+alwaysApply: false
 ---
 
-# Contexto do projeto CDL
+# project-context (substituído)
 
+Esta regra estava **desatualizada** ("não rodar localmente").
 
+**Use em vez disso:**
+
+- `AGENTS.md` (raiz)
+- `.cursor/rules/00-product-vision.mdc`
+- `docs/architecture/overview.md`
+
+O projeto **roda localmente** com Node 18+:
+
+```bash
+cd backend && cp .env.example .env && npm run dev
+cd frontend && cp .env.example .env.local && npm run dev
+```

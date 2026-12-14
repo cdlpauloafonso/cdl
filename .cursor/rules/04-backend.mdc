@@ -1,0 +1,46 @@
+---
+description: Padrões do backend Express (rotas, auth, erros)
+globs: backend/**/*
+alwaysApply: false
+---
+
+# Backend Express
+
+## Estrutura
+
+```
+backend/src/
+  routes/     → HTTP handlers (finos)
+  lib/        → regra de negócio e integrações
+  middleware/ → auth JWT legado
+```
+
+## Autenticação
+
+| Middleware | Uso |
+|------------|-----|
+| `requireAdminAuth` | Admin Firebase — rotas sensíveis (Asaas, Resend, certificados, admin campaigns) |
+| `authMiddleware` | JWT Prisma — CMS legado (`/api/pages`, `/api/news`, …) |
+
+Novas rotas sensíveis: **`requireAdminAuth`**, não JWT legado.
+
+## Montagem de rotas (`index.ts`)
+
+Ordem importa. Rotas públicas (`/api/asaas`, `/api/public`) **antes** de routers com auth global.
+
+## Padrão de handler
+
+1. Route recebe requisição
+2. Validar entrada (Zod em código novo)
+3. Service contém regra de negócio
+4. Repository / Admin SDK acessa dados
+5. Resposta JSON consistente `{ error }` ou payload tipado
+
+## Erros
+
+- Não vazar `err.message` interno em 500 em produção (pendência conhecida).
+- Webhooks: idempotência e log sanitizado.
+
+## Firebase Admin
+
+Writes críticos (inscrição, webhook pagamento, integrações) via Admin SDK — não depender de regras do cliente.

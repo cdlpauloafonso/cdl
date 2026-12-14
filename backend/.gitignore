@@ -1,0 +1,19 @@
+# Herda regras da raiz; entradas específicas do backend
+
+.env
+.env.*
+!.env.example
+!.env.*.example
+.env_api
+
+dist/
+node_modules/
+uploads/
+*.tsbuildinfo
+
+prisma/migrations/
+
+*.pem
+*.key
+firebase-service-account*.json
+serviceAccount*.json

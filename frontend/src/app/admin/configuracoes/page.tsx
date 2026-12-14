@@ -84,8 +84,8 @@ export default function AdminConfiguracoesPage() {
       <p className="text-sm text-cdl-gray-text">
         <span className="text-gray-700">Configurações do site</span>
         <span className="mx-2 text-gray-300">·</span>
-        <Link href="/admin/configuracoes/apis" className="text-cdl-blue hover:underline">
-          APIs (Asaas)
+        <Link href="/admin/configuracoes/integracoes" className="text-cdl-blue hover:underline">
+          APIs e integrações
         </Link>
       </p>
       <h1 className="mt-2 text-2xl font-bold text-gray-900">Configurações do site</h1>

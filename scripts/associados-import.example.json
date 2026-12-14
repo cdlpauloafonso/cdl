@@ -1,0 +1,17 @@
+[
+  {
+    "nome": "Empresa Exemplo LTDA",
+    "empresa": "Empresa Exemplo",
+    "cnpj": "00.000.000/0001-00",
+    "telefone": "(00) 0000-0000",
+    "email": "contato@exemplo.local",
+    "cep": "00000-000",
+    "endereco": "Rua Exemplo, 100",
+    "cidade": "Cidade Exemplo",
+    "estado": "BA",
+    "plano": "PP",
+    "codigo_spc": "",
+    "aniversariantes": [],
+    "observacoes": "Registro fictício para documentação — não usar em produção."
+  }
+]

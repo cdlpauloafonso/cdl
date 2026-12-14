@@ -1,0 +1,573 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  createInvoiceChargeViaAdminApi,
+  fetchBillingPreview,
+  generateInvoicesViaAdminApi,
+  getInvoiceCollectionsTimeline,
+  listInvoicesForAdmin,
+  markInvoicePaidViaAdminApi,
+  runCollectionsJobViaAdminApi,
+  type BillingPreviewResult,
+  type InvoiceChargeResult,
+  type ChargeProvider,
+  type CollectionTimelineEntry,
+  type MembershipInvoice,
+  type MembershipInvoiceStatus,
+  type PreviewBucket,
+} from '@/lib/billing-admin-api';
+import { formatCentsBRL, INVOICE_STATUS_LABEL } from '@/lib/money-utils';
+import { isApiConfiguredForClient, API_NOT_CONFIGURED_MESSAGE } from '@/lib/api-base';
+
+function currentPeriod(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+const PREVIEW_LABELS: Record<PreviewBucket, string> = {
+  not_invoiced: 'Não faturada',
+  open: 'Aberta',
+  overdue: 'Vencida',
+  paid: 'Paga',
+  other: 'Outros',
+};
+
+const PREVIEW_ORDER: PreviewBucket[] = ['not_invoiced', 'open', 'overdue', 'paid', 'other'];
+
+export default function AdminBillingInvoicesPage() {
+  const [invoices, setInvoices] = useState<MembershipInvoice[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'todos' | MembershipInvoiceStatus>('todos');
+  const [periodFilter, setPeriodFilter] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [payingId, setPayingId] = useState<string | null>(null);
+  const [payReason, setPayReason] = useState('');
+  const [payModalId, setPayModalId] = useState<string | null>(null);
+  const [chargingId, setChargingId] = useState<string | null>(null);
+  const [chargeResult, setChargeResult] = useState<InvoiceChargeResult | null>(null);
+  const [runningCollections, setRunningCollections] = useState(false);
+  const [timelineInvoiceId, setTimelineInvoiceId] = useState<string | null>(null);
+  const [timeline, setTimeline] = useState<CollectionTimelineEntry[]>([]);
+  const [loadingTimeline, setLoadingTimeline] = useState(false);
+  const [previewPeriod, setPreviewPeriod] = useState(currentPeriod);
+  const [preview, setPreview] = useState<BillingPreviewResult | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!isApiConfiguredForClient()) {
+      setError(API_NOT_CONFIGURED_MESSAGE);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await listInvoicesForAdmin({
+        status: statusFilter === 'todos' ? undefined : statusFilter,
+        billingPeriod: periodFilter.trim() || undefined,
+      });
+      setInvoices(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar faturas.');
+    } finally {
+      setLoading(false);
+    }
+  }, [statusFilter, periodFilter]);
+
+  const loadPreview = useCallback(async () => {
+    if (!isApiConfiguredForClient()) return;
+    setLoadingPreview(true);
+    try {
+      const data = await fetchBillingPreview(previewPeriod.trim() || currentPeriod());
+      setPreview(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar prévia.');
+      setPreview(null);
+    } finally {
+      setLoadingPreview(false);
+    }
+  }, [previewPeriod]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    void loadPreview();
+  }, [loadPreview]);
+
+  const totals = useMemo(() => {
+    const open = invoices.filter((i) => i.status === 'open' || i.status === 'overdue');
+    const paid = invoices.filter((i) => i.status === 'paid');
+    return {
+      openCents: open.reduce((s, i) => s + i.amountCents, 0),
+      paidCents: paid.reduce((s, i) => s + i.amountCents, 0),
+    };
+  }, [invoices]);
+
+  const handleGenerate = async () => {
+    setGenerating(true);
+    setError(null);
+    try {
+      // Mesma competência da prévia (evita gerar mês A olhando prévia do mês B).
+      const period = previewPeriod.trim() || periodFilter.trim() || currentPeriod();
+      setPreviewPeriod(period);
+      setPeriodFilter(period);
+      const result = await generateInvoicesViaAdminApi(period);
+      const msg =
+        result.errors.length > 0
+          ? `${result.created} fatura(s) criada(s). Avisos: ${result.errors.join('; ')}`
+          : `${result.created} fatura(s) criada(s), ${result.skipped} ignorada(s).`;
+      alert(msg);
+      await load();
+      await loadPreview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao gerar faturas.');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleCharge = async (invoiceId: string, method: 'pix' | 'boleto', provider: ChargeProvider) => {
+    setChargingId(invoiceId);
+    setError(null);
+    try {
+      const result = await createInvoiceChargeViaAdminApi(invoiceId, method, provider);
+      setChargeResult(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao emitir cobrança.');
+    } finally {
+      setChargingId(null);
+    }
+  };
+
+  const handleRunCollections = async () => {
+    setRunningCollections(true);
+    setError(null);
+    try {
+      const result = await runCollectionsJobViaAdminApi();
+      alert(
+        `Régua executada: ${result.sent} enviado(s), ${result.skipped} ignorado(s), ${result.failed} falha(s).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao executar régua.');
+    } finally {
+      setRunningCollections(false);
+    }
+  };
+
+  const openTimeline = async (invoiceId: string) => {
+    setTimelineInvoiceId(invoiceId);
+    setLoadingTimeline(true);
+    setTimeline([]);
+    try {
+      const entries = await getInvoiceCollectionsTimeline(invoiceId);
+      setTimeline(entries);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar régua.');
+      setTimelineInvoiceId(null);
+    } finally {
+      setLoadingTimeline(false);
+    }
+  };
+
+  const handleMarkPaid = async () => {
+    if (!payModalId) return;
+    setPayingId(payModalId);
+    try {
+      await markInvoicePaidViaAdminApi(payModalId, { reason: payReason });
+      setPayModalId(null);
+      setPayReason('');
+      await load();
+      await loadPreview();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erro ao quitar fatura.');
+    } finally {
+      setPayingId(null);
+    }
+  };
+
+  return (
+    <div className="p-6">
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Faturas de mensalidade</h1>
+          <p className="mt-1 text-sm text-cdl-gray-text">
+            Gestão manual — em aberto: {formatCentsBRL(totals.openCents)} · pagas (filtro):{' '}
+            {formatCentsBRL(totals.paidCents)}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={generating || !isApiConfiguredForClient()}
+            className="btn-primary disabled:opacity-50"
+          >
+            {generating ? 'Gerando…' : 'Gerar faturas do mês'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleRunCollections()}
+            disabled={runningCollections || !isApiConfiguredForClient()}
+            className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
+          >
+            {runningCollections ? 'Executando régua…' : 'Rodar régua de cobrança'}
+          </button>
+        </div>
+      </div>
+
+      <div className="mb-6 rounded-lg border border-gray-200 bg-white p-4">
+        <div className="mb-3 flex flex-wrap items-end gap-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-600" htmlFor="preview-period">
+              Prévia da competência
+            </label>
+            <input
+              id="preview-period"
+              type="text"
+              inputMode="numeric"
+              placeholder="YYYY-MM"
+              value={previewPeriod}
+              onChange={(e) => setPreviewPeriod(e.target.value)}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadPreview()}
+            disabled={loadingPreview || !isApiConfiguredForClient()}
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-50"
+          >
+            {loadingPreview ? 'Atualizando…' : 'Atualizar prévia'}
+          </button>
+        </div>
+        {preview ? (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {PREVIEW_ORDER.map((bucket) => (
+              <div key={bucket} className="rounded-md bg-gray-50 px-3 py-2">
+                <p className="text-xs text-gray-500">{PREVIEW_LABELS[bucket]}</p>
+                <p className="text-lg font-semibold text-gray-900">{preview.counts[bucket]}</p>
+                <p className="text-xs text-cdl-gray-text">
+                  {formatCentsBRL(preview.totalsCents[bucket])}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-gray-500">
+            {loadingPreview ? 'Carregando prévia…' : 'Sem dados de prévia.'}
+          </p>
+        )}
+      </div>
+
+      <div className="mb-6 flex flex-wrap gap-3">
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+          className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+        >
+          <option value="todos">Todos os status</option>
+          <option value="open">Em aberto</option>
+          <option value="overdue">Vencidas</option>
+          <option value="paid">Pagas</option>
+          <option value="cancelled">Canceladas</option>
+        </select>
+        <input
+          type="month"
+          value={periodFilter}
+          onChange={(e) => setPeriodFilter(e.target.value)}
+          className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          placeholder="Competência"
+        />
+        <button type="button" onClick={load} className="rounded-lg border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50">
+          Atualizar
+        </button>
+      </div>
+
+      {error && (
+        <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
+      )}
+
+      {loading ? (
+        <p className="text-cdl-gray-text">Carregando faturas…</p>
+      ) : invoices.length === 0 ? (
+        <p className="text-cdl-gray-text">Nenhuma fatura encontrada.</p>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+          <table className="min-w-full text-left text-sm">
+            <thead className="border-b bg-gray-50 text-xs uppercase text-gray-500">
+              <tr>
+                <th className="px-4 py-3">Competência</th>
+                <th className="px-4 py-3">Associado</th>
+                <th className="px-4 py-3">Vencimento</th>
+                <th className="px-4 py-3">Valor</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Ações</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {invoices.map((inv) => (
+                <tr key={inv.id} className="hover:bg-gray-50">
+                  <td className="px-4 py-3 font-medium">{inv.billingPeriod}</td>
+                  <td className="px-4 py-3">
+                    <Link
+                      href={`/admin/associados/financeiro?id=${encodeURIComponent(inv.associateId)}`}
+                      className="text-cdl-blue hover:underline"
+                    >
+                      {inv.associateName || inv.associateId}
+                    </Link>
+                  </td>
+                  <td className="px-4 py-3">{inv.dueDate}</td>
+                  <td className="px-4 py-3">{formatCentsBRL(inv.amountCents)}</td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={
+                        inv.status === 'paid'
+                          ? 'text-green-700'
+                          : inv.status === 'overdue'
+                            ? 'text-red-700'
+                            : 'text-gray-700'
+                      }
+                    >
+                      {INVOICE_STATUS_LABEL[inv.status] ?? inv.status}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void openTimeline(inv.id)}
+                        className="text-sm font-medium text-gray-600 hover:underline"
+                      >
+                        Régua
+                      </button>
+                      {(inv.status === 'open' || inv.status === 'overdue') && (
+                        <>
+                          <span className="text-xs font-semibold uppercase text-cdl-gray-text">Sicoob:</span>
+                          <button
+                            type="button"
+                            disabled={chargingId === inv.id}
+                            onClick={() => handleCharge(inv.id, 'pix', 'sicoob')}
+                            className="text-sm font-medium text-emerald-700 hover:underline disabled:opacity-50"
+                          >
+                            Pix
+                          </button>
+                          <button
+                            type="button"
+                            disabled={chargingId === inv.id}
+                            onClick={() => handleCharge(inv.id, 'boleto', 'sicoob')}
+                            className="text-sm font-medium text-emerald-700 hover:underline disabled:opacity-50"
+                          >
+                            Boleto
+                          </button>
+                          <span className="text-xs font-semibold uppercase text-cdl-gray-text">Asaas:</span>
+                          <button
+                            type="button"
+                            disabled={chargingId === inv.id}
+                            onClick={() => handleCharge(inv.id, 'pix', 'asaas')}
+                            className="text-sm font-medium text-gray-500 hover:underline disabled:opacity-50"
+                          >
+                            Pix
+                          </button>
+                          <button
+                            type="button"
+                            disabled={chargingId === inv.id}
+                            onClick={() => handleCharge(inv.id, 'boleto', 'asaas')}
+                            className="text-sm font-medium text-gray-500 hover:underline disabled:opacity-50"
+                          >
+                            Boleto
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPayModalId(inv.id)}
+                            className="text-sm font-medium text-cdl-blue hover:underline"
+                          >
+                            Marcar pago
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {inv.status === 'paid' && inv.paidAt && (
+                      <span className="text-xs text-gray-500">Pago em {inv.paidAt}</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {chargeResult && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-lg">
+            <h2 className="text-lg font-bold text-gray-900">
+              Cobrança {chargeResult.provider === 'sicoob' ? 'Sicoob' : 'Asaas'}
+            </h2>
+            <p className="mt-2 text-sm text-cdl-gray-text">
+              {chargeResult.method === 'pix' ? 'Pix' : 'Boleto'} · {formatCentsBRL(chargeResult.amountCents)}
+            </p>
+            {chargeResult.invoiceUrl && (
+              <a
+                href={chargeResult.invoiceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-block text-sm text-cdl-blue hover:underline"
+              >
+                Abrir fatura no Asaas
+              </a>
+            )}
+            {chargeResult.boletoPdfUrl && (
+              <a
+                href={chargeResult.boletoPdfUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-block text-sm text-cdl-blue hover:underline"
+              >
+                Abrir boleto (PDF)
+              </a>
+            )}
+            {chargeResult.pix?.payload && (
+              <div className="mt-4">
+                {chargeResult.pix.encodedImage && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={`data:image/png;base64,${chargeResult.pix.encodedImage}`}
+                    alt="QR Code Pix"
+                    className="mx-auto h-48 w-48"
+                  />
+                )}
+                <textarea
+                  readOnly
+                  value={chargeResult.pix.payload}
+                  rows={4}
+                  className="mt-3 w-full rounded-lg border border-gray-300 p-2 text-xs"
+                />
+              </div>
+            )}
+            {chargeResult.pixCopyPaste && (
+              <textarea
+                readOnly
+                value={chargeResult.pixCopyPaste}
+                rows={4}
+                className="mt-4 w-full rounded-lg border border-gray-300 p-2 text-xs"
+              />
+            )}
+            {chargeResult.boleto?.identificationField && (
+              <textarea
+                readOnly
+                value={chargeResult.boleto.identificationField}
+                rows={3}
+                className="mt-4 w-full rounded-lg border border-gray-300 p-2 text-xs"
+              />
+            )}
+            {chargeResult.boletoLinhaDigitavel && (
+              <textarea
+                readOnly
+                value={chargeResult.boletoLinhaDigitavel}
+                rows={3}
+                className="mt-4 w-full rounded-lg border border-gray-300 p-2 text-xs"
+              />
+            )}
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setChargeResult(null)}
+                className="btn-primary"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {timelineInvoiceId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-lg">
+            <h2 className="text-lg font-bold text-gray-900">Régua de cobrança</h2>
+            {loadingTimeline ? (
+              <p className="mt-4 text-sm text-gray-500">Carregando…</p>
+            ) : timeline.length === 0 ? (
+              <p className="mt-4 text-sm text-gray-500">Nenhum envio registrado para esta fatura.</p>
+            ) : (
+              <ul className="mt-4 space-y-3">
+                {timeline.map((entry) => (
+                  <li key={entry.id} className="rounded-lg border border-gray-200 p-3 text-sm">
+                    <div className="flex justify-between font-medium">
+                      <span>{entry.milestoneCode}</span>
+                      <span className="capitalize">{entry.status}</span>
+                    </div>
+                    <p className="mt-1 text-gray-600">
+                      {entry.channel} · agendado {entry.scheduledFor}
+                      {entry.sentAt ? ` · enviado ${entry.sentAt}` : ''}
+                    </p>
+                    {entry.skipReason && (
+                      <p className="mt-1 text-xs text-amber-700">Motivo: {entry.skipReason}</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setTimelineInvoiceId(null);
+                  setTimeline([]);
+                }}
+                className="btn-primary"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {payModalId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-lg">
+            <h2 className="text-lg font-bold text-gray-900">Baixa manual</h2>
+            <p className="mt-2 text-sm text-cdl-gray-text">
+              A quitação será registrada em auditoria com seu usuário admin.
+            </p>
+            <label className="mt-4 block text-sm font-medium text-gray-700">
+              Motivo (opcional)
+              <textarea
+                value={payReason}
+                onChange={(e) => setPayReason(e.target.value)}
+                rows={3}
+                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPayModalId(null);
+                  setPayReason('');
+                }}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleMarkPaid}
+                disabled={payingId === payModalId}
+                className="btn-primary disabled:opacity-50"
+              >
+                {payingId === payModalId ? 'Salvando…' : 'Confirmar pagamento'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

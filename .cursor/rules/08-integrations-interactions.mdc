@@ -1,0 +1,45 @@
+---
+description: Módulo de Integrações e Interações — APIs, webhooks, mensageria
+globs: backend/**/routes/*integration*,backend/**/lib/**/integration*,backend/**/certificate-email/**/*
+alwaysApply: false
+---
+
+# Integrações e Interações
+
+## Regra central
+
+Todas as integrações externas ficam no módulo **integrations-interactions** (alvo). Hoje: dispersas em `backend/src/routes/` e `lib/`.
+
+**Nenhuma integração bancária** em controllers soltos ou no frontend.
+
+## Padrão provider
+
+```typescript
+IntegrationProvider → WebhookHandler → IntegrationLog
+```
+
+Cada integração: adapter, status, retries, auditoria, fila (futuro).
+
+## Implementado hoje
+
+| Provider | Rotas | Storage |
+|----------|-------|---------|
+| Asaas | `/api/asaas` | Firestore `integrations/asaas` |
+| Resend | `/api/resend` | Firestore `integrations/resend` |
+| SMTP | contact routes | `.env` |
+
+## Webhooks
+
+- Validar token/assinatura
+- Idempotência por event id
+- Log técnico **sanitizado** (sem PII completo, sem tokens)
+
+## MCP
+
+MCP = apoio à IA (docs, sandbox, logs). **Não** opera conta bancária real. Ver `docs/ai/mcp.md`.
+
+## Interações (alvo)
+
+E-mail, WhatsApp, SMS, notificações — consentimento LGPD, templates por tenant.
+
+Ver `docs/architecture/integrations.md`.

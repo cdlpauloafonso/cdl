@@ -1,0 +1,50 @@
+---
+description: Sempre sincronizar o git local no início do trabalho (colaboração Elislecio + Cassio)
+alwaysApply: true
+---
+
+# Sync Git obrigatório (trabalho colaborativo)
+
+Este repositório é trabalhado em paralelo por **Elislecio** e **Cassio**. Sempre pode haver commits novos no remoto que o clone local ainda não tem.
+
+## Quando sincronizar
+
+No **início de cada sessão** de trabalho (antes de editar código, analisar o projeto ou implementar qualquer tarefa), o agente **deve** atualizar o diretório local com o remoto.
+
+Também sincronizar se:
+
+- a sessão já estava aberta há muito tempo e o trabalho muda de foco;
+- for investigar algo que pode ter mudado no remoto;
+- o usuário pedir explicitamente para puxar atualizações.
+
+## Procedimento seguro
+
+Rodar na raiz do repositório git em uso (`cdl/` ou o subprojeto correspondente):
+
+```bash
+git fetch origin
+git status -sb
+git pull --ff-only
+```
+
+1. **`git fetch`** — descobrir o que chegou no remoto sem alterar arquivos.
+2. **`git status -sb`** — ver branch, tracking e alterações locais.
+3. **`git pull --ff-only`** — integrar só se for fast-forward (evita merge acidental).
+
+Se `--ff-only` falhar (histórico divergiu), **parar**, informar o usuário e **não** forçar rebase/merge/reset sem autorização explícita.
+
+## Com alterações locais não commitadas
+
+- **Não** descartar nem sobrescrever o trabalho local.
+- Informar o que está modificado/untracked.
+- Preferir: o usuário faz commit/stash, **ou** pedir confirmação antes de `stash` + pull + `stash pop`.
+- Nunca usar `git reset --hard`, `git clean -fd` ou `push --force` para “limpar” e puxar.
+
+## Após o sync
+
+- Confirmar branch e se está alinhada com `origin` (`git status -sb`).
+- Só então começar a editar, planejar ou responder com base no código.
+
+## Lembrete
+
+Tratar o clone local como **potencialmente desatualizado** até o sync da sessão. Não assumir que o estado do disco é o da equipe.

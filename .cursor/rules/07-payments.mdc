@@ -1,0 +1,33 @@
+---
+description: Pagamentos Asaas, webhooks e confirmação no backend
+globs: backend/**/asaas/**/*,backend/**/routes/asaas.ts,frontend/**/asaas*
+alwaysApply: false
+---
+
+# Pagamentos
+
+## Regras obrigatórias
+
+- **Nunca** confirmar pagamento apenas no frontend.
+- Fluxo de cobrança inicia no browser; **baixa e status** vêm do backend/webhook.
+- Webhook Asaas: validar `asaas-access-token` — **obrigatório em produção**.
+- Processamento idempotente (mesmo evento não baixa duas vezes).
+
+## Onde está hoje
+
+- Rotas: `backend/src/routes/asaas.ts`
+- Config: `.env` + Firestore `integrations/asaas` (cliente bloqueado)
+- Webhook: `POST /api/asaas/webhook`
+
+## Frontend
+
+- Chamar apenas `/api/asaas/*` via `NEXT_PUBLIC_API_URL`.
+- Exibir status retornado pela API; não gravar `paymentStatus` paid no Firestore pelo cliente.
+
+## Multi-tenant (futuro)
+
+Credenciais Asaas por tenant em `integrations/{tenantId}/asaas`.
+
+## Sandbox
+
+Desenvolvimento e testes em sandbox Asaas. Nunca usar chave de produção em `.env.example`.

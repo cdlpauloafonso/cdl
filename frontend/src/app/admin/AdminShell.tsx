@@ -6,8 +6,21 @@ import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { getAuth, onAuthStateChanged, signOut } from 'firebase/auth';
 import { initFirebase } from '@/lib/firebase';
+import { isCurrentUserPlatformAdmin } from '@/lib/platform-auth';
+import { AdminNavBranch } from '@/components/admin/AdminNavBranch';
+import {
+  adminNavNodeHasActiveDescendant,
+  buildIntegracoesAdminNavTree,
+  collectExpandedAdminNavKeys,
+  isAdminNavHrefActive,
+  type AdminNavNode,
+} from '@/lib/integration-modules-nav';
 
-const adminNav = [
+type AdminNavItem =
+  | { href: string; label: string }
+  | { label: string; children: AdminNavNode[] };
+
+const adminNav: AdminNavItem[] = [
   { href: '/admin', label: 'Dashboard' },
   { href: '/admin/carousel', label: 'Carrossel' },
   {
@@ -16,6 +29,21 @@ const adminNav = [
       { href: '/admin/associados', label: 'Lista de Associados' },
       { href: '/admin/associados/adicionar', label: 'Adicionar Associado' },
       { href: '/admin/associados/planos', label: 'Planos' },
+      { href: '/admin/billing/invoices', label: 'Faturas (mensalidade)' },
+      { href: '/admin/billing/inadimplencia', label: 'Inadimplência' },
+    ],
+  },
+  {
+    label: 'Financeiro',
+    children: [
+      { href: '/admin/financeiro', label: 'Visão geral' },
+      { href: '/admin/financeiro/conciliacao', label: 'Conciliação bancária' },
+      { href: '/admin/billing/invoices', label: 'Mensalidades' },
+      { href: '/admin/billing/inadimplencia', label: 'Inadimplência' },
+      { href: '/admin/financeiro/caixa', label: 'Livro caixa' },
+      { href: '/admin/financeiro/a-pagar', label: 'Contas a pagar' },
+      { href: '/admin/financeiro/contas', label: 'Contas bancárias' },
+      { href: '/admin/financeiro/relatorios', label: 'Relatórios' },
     ],
   },
   { href: '/admin/aniversarios', label: 'Aniversariantes' },
@@ -25,7 +53,6 @@ const adminNav = [
   { href: '/admin/nossa-cidade', label: 'Nossa cidade' },
   { href: '/admin/diretoria', label: 'Diretoria' },
   { href: '/admin/informativos', label: 'Informativos' },
-  { href: '/admin/livro-caixa', label: 'Livro Caixa' },
     {
       label: 'Auditório',
       children: [
@@ -55,19 +82,14 @@ const adminNav = [
     label: 'Configurações',
     children: [
       { href: '/admin/configuracoes', label: 'Configurações do site' },
-      { href: '/admin/configuracoes/apis', label: 'APIs (Asaas)' },
+      buildIntegracoesAdminNavTree(),
     ],
   },
 ];
 
-/** Lista de associados (/admin/associados) não deve ficar ativa em /admin/associados/... */
-function isNavChildActive(pathname: string, childHref: string) {
-  if (pathname === childHref) return true;
-  if (childHref === '/admin/associados') return false;
-  if (childHref === '/admin/configuracoes') {
-    return pathname === '/admin/configuracoes';
-  }
-  return pathname.startsWith(`${childHref}/`);
+function isTopLevelGroupChildActive(pathname: string, child: AdminNavNode): boolean {
+  if (child.href) return isAdminNavHrefActive(pathname, child.href);
+  return adminNavNodeHasActiveDescendant(child, pathname);
 }
 
 export default function AdminShell({ children }: { children: React.ReactNode }) {
@@ -78,6 +100,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
   const [expandedMenus, setExpandedMenus] = useState<Set<string>>(new Set());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -108,6 +131,11 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
     });
     return () => unsub();
   }, [mounted, pathname, router]);
+
+  useEffect(() => {
+    if (!mounted || !firebaseSessionReady) return;
+    isCurrentUserPlatformAdmin().then(setIsPlatformAdmin);
+  }, [mounted, firebaseSessionReady]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || !pathname.startsWith('/admin')) return;
@@ -161,11 +189,19 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
   // Auto-expand menus when their children are active
   useEffect(() => {
     const activeMenus = new Set<string>();
-    adminNav.forEach(item => {
-      if ('children' in item) {
-        const hasActiveChild = item.children?.some(child => isNavChildActive(pathname, child.href));
-        if (hasActiveChild) {
-          activeMenus.add(item.label);
+    adminNav.forEach((item) => {
+      if (!('children' in item) || !item.children) return;
+
+      const hasActiveChild = item.children.some((child) => isTopLevelGroupChildActive(pathname, child));
+      if (hasActiveChild) activeMenus.add(item.label);
+
+      for (const child of item.children) {
+        if (!child.children?.length) continue;
+        if (!adminNavNodeHasActiveDescendant(child, pathname)) continue;
+        const childKey = `${item.label}::${child.label}`;
+        activeMenus.add(childKey);
+        for (const key of collectExpandedAdminNavKeys(child.children, pathname, childKey)) {
+          activeMenus.add(key);
         }
       }
     });
@@ -280,19 +316,67 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
                 </button>
                 {expandedMenus.has(item.label) && !sidebarCollapsed && (
                   <div className="mt-0.5 space-y-0.5">
-                    {(item.children ?? []).map((child) => (
-                      <Link
-                        key={child.href}
-                        href={child.href}
-                        className={`ml-2.5 block rounded-md border-l-2 px-2.5 py-1.5 text-[13px] transition-colors ${
-                          isNavChildActive(pathname, child.href)
-                            ? 'border-cyan-400 bg-cyan-500/15 font-medium text-cyan-100'
-                            : 'border-transparent text-slate-400 hover:border-slate-600 hover:bg-slate-800/60 hover:text-slate-200'
-                        }`}
-                      >
-                        {child.label}
-                      </Link>
-                    ))}
+                    {(item.children ?? []).map((child) => {
+                      if (child.children?.length) {
+                        const subKey = `${item.label}::${child.label}`;
+                        const subExpanded = expandedMenus.has(subKey);
+                        return (
+                          <div key={subKey}>
+                            <button
+                              type="button"
+                              onClick={() => toggleMenu(subKey)}
+                              className={`ml-2.5 flex w-full items-center justify-between gap-2 rounded-md border-l-2 px-2.5 py-1.5 text-left text-[13px] font-medium transition-colors ${
+                                subExpanded
+                                  ? 'border-cyan-400/60 bg-cyan-500/10 text-cyan-100'
+                                  : 'border-transparent text-slate-400 hover:border-slate-600 hover:bg-slate-800/60 hover:text-slate-200'
+                              }`}
+                            >
+                              <span className="min-w-0 flex-1 truncate">{child.label}</span>
+                              <svg
+                                className={`h-3.5 w-3.5 shrink-0 transition-transform ${subExpanded ? 'rotate-90' : ''}`}
+                                fill="none"
+                                stroke="currentColor"
+                                viewBox="0 0 24 24"
+                                aria-hidden
+                              >
+                                <path
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  strokeWidth={2}
+                                  d="M9 5l7 7-7 7"
+                                />
+                              </svg>
+                            </button>
+                            {subExpanded && (
+                              <AdminNavBranch
+                                nodes={child.children}
+                                pathname={pathname}
+                                menuKeyPrefix={subKey}
+                                expandedMenus={expandedMenus}
+                                onToggle={toggleMenu}
+                                depth={2}
+                              />
+                            )}
+                          </div>
+                        );
+                      }
+
+                      if (!child.href) return null;
+
+                      return (
+                        <Link
+                          key={child.href}
+                          href={child.href}
+                          className={`ml-2.5 block rounded-md border-l-2 px-2.5 py-1.5 text-[13px] transition-colors ${
+                            isAdminNavHrefActive(pathname, child.href)
+                              ? 'border-cyan-400 bg-cyan-500/15 font-medium text-cyan-100'
+                              : 'border-transparent text-slate-400 hover:border-slate-600 hover:bg-slate-800/60 hover:text-slate-200'
+                          }`}
+                        >
+                          {child.label}
+                        </Link>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -320,6 +404,16 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
             )
           )}
         </nav>
+        {isPlatformAdmin && !sidebarCollapsed && (
+          <div className="border-t border-violet-500/30 px-3 py-2">
+            <Link
+              href="/platform"
+              className="block rounded-lg border border-violet-500/40 bg-violet-500/10 px-2.5 py-2 text-[13px] font-medium text-violet-200 hover:bg-violet-500/20"
+            >
+              Superadmin (plataforma)
+            </Link>
+          </div>
+        )}
         <div className={`${sidebarCollapsed ? 'lg:hidden' : ''} border-t border-slate-800/90 p-3`}>
           <button
             type="button"

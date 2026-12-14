@@ -1,0 +1,6 @@
+{
+  "name": "@cdl/worker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Placeholder — filas, webhooks assíncronos, cobrança recorrente"
+}

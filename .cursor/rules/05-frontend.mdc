@@ -1,0 +1,34 @@
+---
+description: Padrões do frontend Next.js 15 (static export, Firestore, API)
+globs: frontend/**/*
+alwaysApply: false
+---
+
+# Frontend Next.js
+
+## Build e deploy
+
+- Produção: `output: 'export'` → pasta `out/` no Netlify.
+- Slugs dinâmicos novos podem precisar rewrite em `netlify.toml` ou rebuild.
+- `NEXT_PUBLIC_API_URL` obrigatória em produção para API.
+
+## Dados
+
+- **Preferir API backend** para writes sensíveis (inscrição, pagamento).
+- Firestore direto no cliente: apenas leituras públicas não sensíveis; evitar expandir `firestore.ts` — extrair módulos quando possível.
+- Evitar `getCountFromServer` em páginas públicas (cota Firestore).
+
+## Admin
+
+- Auth: Firebase → token em `localStorage` (`cdl_admin_token`) → `Authorization: Bearer` na API.
+- Não hardcodar "CDL Paulo Afonso" em componentes novos — usar config/tenant (futuro).
+
+## UI
+
+- Tailwind CSS, padrões existentes em `globals.css` (`--cdl-blue`, etc.).
+- Componentes reutilizáveis em `components/`; lógica em `lib/`.
+- Imports no topo do arquivo (sem inline imports).
+
+## Tema por tenant (alvo)
+
+Logo, cores primárias/secundárias, fonte e nome institucional via `TenantSetting`.

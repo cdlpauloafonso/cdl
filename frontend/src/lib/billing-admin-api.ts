@@ -1,0 +1,316 @@
+import { waitForFirebaseAuthUser } from '@/lib/admin-auth';
+import {
+  API_NOT_CONFIGURED_MESSAGE,
+  getApiBaseUrl,
+  isApiConfiguredForClient,
+} from '@/lib/api-base';
+
+const API_BASE = getApiBaseUrl();
+
+export type MembershipInvoiceStatus =
+  | 'draft'
+  | 'open'
+  | 'paid'
+  | 'overdue'
+  | 'cancelled'
+  | 'written_off';
+
+export type MembershipStatus = 'pending' | 'active' | 'paused' | 'cancelled';
+
+export type MembershipInvoice = {
+  id: string;
+  tenantId: string;
+  membershipId: string;
+  associateId: string;
+  associateName?: string;
+  billingPeriod: string;
+  amountCents: number;
+  dueDate: string;
+  status: MembershipInvoiceStatus;
+  paidAt?: string | null;
+  description?: string;
+};
+
+export type Membership = {
+  id: string;
+  tenantId: string;
+  associateId: string;
+  planId: string;
+  planName?: string;
+  status: MembershipStatus;
+  startedAt: string;
+  endedAt?: string | null;
+  nextBillingPeriod?: string;
+  amountCents?: number;
+};
+
+async function adminFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  if (!isApiConfiguredForClient()) {
+    throw new Error(API_NOT_CONFIGURED_MESSAGE);
+  }
+  const user = await waitForFirebaseAuthUser();
+  if (!user) throw new Error('Sessão administrativa expirada. Faça login novamente.');
+  const idToken = await user.getIdToken();
+  const headers = new Headers(init.headers ?? {});
+  headers.set('Authorization', `Bearer ${idToken}`);
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  try {
+    return await fetch(`${API_BASE}${path}`, { ...init, headers, cache: 'no-store' });
+  } catch {
+    throw new Error(
+      `Não foi possível contactar o servidor (${API_BASE}). Verifique se a API está no ar e se NEXT_PUBLIC_API_URL está correta.`,
+    );
+  }
+}
+
+export async function listInvoicesForAdmin(filters?: {
+  status?: MembershipInvoiceStatus;
+  associateId?: string;
+  billingPeriod?: string;
+}): Promise<MembershipInvoice[]> {
+  const params = new URLSearchParams();
+  if (filters?.status) params.set('status', filters.status);
+  if (filters?.associateId) params.set('associateId', filters.associateId);
+  if (filters?.billingPeriod) params.set('billingPeriod', filters.billingPeriod);
+  const qs = params.toString();
+  const res = await adminFetch(`/api/admin/billing/invoices${qs ? `?${qs}` : ''}`);
+  const body = (await res.json().catch(() => ({}))) as { invoices?: MembershipInvoice[]; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao listar faturas (${res.status}).`);
+  return body.invoices ?? [];
+}
+
+export async function markInvoicePaidViaAdminApi(
+  invoiceId: string,
+  input?: { paidAt?: string; reason?: string },
+): Promise<MembershipInvoice> {
+  const res = await adminFetch(`/api/admin/billing/invoices/${encodeURIComponent(invoiceId)}/mark-paid`, {
+    method: 'POST',
+    body: JSON.stringify(input ?? {}),
+  });
+  const body = (await res.json().catch(() => ({}))) as { invoice?: MembershipInvoice; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao quitar fatura (${res.status}).`);
+  if (!body.invoice) throw new Error('Resposta inválida do servidor.');
+  return body.invoice;
+}
+
+export type PreviewBucket = 'not_invoiced' | 'open' | 'overdue' | 'paid' | 'other';
+
+export type BillingPreviewResult = {
+  billingPeriod: string;
+  counts: Record<PreviewBucket, number>;
+  totalsCents: Record<PreviewBucket, number>;
+  rows: Array<{
+    membershipId: string;
+    associateId: string;
+    associateName?: string;
+    amountCents: number;
+    bucket: PreviewBucket;
+    invoiceId?: string;
+    invoiceStatus?: string;
+  }>;
+};
+
+export async function fetchBillingPreview(billingPeriod?: string): Promise<BillingPreviewResult> {
+  const params = new URLSearchParams();
+  if (billingPeriod?.trim()) params.set('billingPeriod', billingPeriod.trim());
+  const qs = params.toString();
+  const res = await adminFetch(`/api/admin/billing/preview${qs ? `?${qs}` : ''}`);
+  const body = (await res.json().catch(() => ({}))) as {
+    preview?: BillingPreviewResult;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar prévia (${res.status}).`);
+  if (!body.preview) throw new Error('Resposta inválida do servidor (prévia).');
+  return body.preview;
+}
+
+export type AgingRow = {
+  associateId: string;
+  associateName: string;
+  invoiceCount: number;
+  totalCents: number;
+  oldestDueDate: string;
+  maxDaysOverdue: number;
+};
+
+export type AgingResult = {
+  asOf: string;
+  rows: AgingRow[];
+  totalCents: number;
+  associateCount: number;
+};
+
+export async function fetchBillingAging(asOf?: string): Promise<AgingResult> {
+  const params = new URLSearchParams();
+  if (asOf?.trim()) params.set('asOf', asOf.trim());
+  const qs = params.toString();
+  const res = await adminFetch(`/api/admin/billing/aging${qs ? `?${qs}` : ''}`);
+  const body = (await res.json().catch(() => ({}))) as { aging?: AgingResult; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar inadimplência (${res.status}).`);
+  if (!body.aging) throw new Error('Resposta inválida do servidor (aging).');
+  return body.aging;
+}
+
+export async function generateInvoicesViaAdminApi(billingPeriod?: string): Promise<{
+  billingPeriod: string;
+  created: number;
+  skipped: number;
+  errors: string[];
+}> {
+  const res = await adminFetch('/api/admin/billing/jobs/generate-invoices', {
+    method: 'POST',
+    body: JSON.stringify(billingPeriod ? { billingPeriod } : {}),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    billingPeriod?: string;
+    created?: number;
+    skipped?: number;
+    errors?: string[];
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao gerar faturas (${res.status}).`);
+  return {
+    billingPeriod: body.billingPeriod ?? billingPeriod ?? '',
+    created: body.created ?? 0,
+    skipped: body.skipped ?? 0,
+    errors: body.errors ?? [],
+  };
+}
+
+export async function listMembershipsForAdmin(associateId?: string): Promise<Membership[]> {
+  const qs = associateId ? `?associateId=${encodeURIComponent(associateId)}` : '';
+  const res = await adminFetch(`/api/admin/billing/memberships${qs}`);
+  const body = (await res.json().catch(() => ({}))) as { memberships?: Membership[]; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao listar mensalidades (${res.status}).`);
+  return body.memberships ?? [];
+}
+
+export async function createMembershipViaAdminApi(input: {
+  associateId: string;
+  planId: string;
+  startedAt?: string;
+  amountCents?: number;
+}): Promise<Membership> {
+  const res = await adminFetch('/api/admin/billing/memberships', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const body = (await res.json().catch(() => ({}))) as { membership?: Membership; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao criar mensalidade (${res.status}).`);
+  if (!body.membership) throw new Error('Resposta inválida do servidor.');
+  return body.membership;
+}
+
+export type AssociateFinanceiro = {
+  associado: { id: string; nome?: string; empresa?: string; plano?: string };
+  memberships: Membership[];
+  invoices: MembershipInvoice[];
+};
+
+export async function getAssociateFinanceiro(associateId: string): Promise<AssociateFinanceiro> {
+  const res = await adminFetch(`/api/admin/billing/associates/${encodeURIComponent(associateId)}/financeiro`);
+  const body = (await res.json().catch(() => ({}))) as AssociateFinanceiro & { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar financeiro (${res.status}).`);
+  return body;
+}
+
+export type ChargeProvider = 'asaas' | 'sicoob';
+
+export type InvoiceChargeResult = {
+  provider: ChargeProvider;
+  chargeId: string;
+  amountCents: number;
+  method: 'pix' | 'boleto';
+  // Asaas
+  paymentId?: string;
+  invoiceUrl?: string;
+  pix?: { encodedImage: string; payload: string; expirationDate?: string } | null;
+  boleto?: { identificationField: string; barCode?: string } | null;
+  // Sicoob
+  externalId?: string;
+  pixCopyPaste?: string;
+  boletoLinhaDigitavel?: string;
+  boletoCodigoBarras?: string;
+  boletoPdfUrl?: string;
+};
+
+export async function createInvoiceChargeViaAdminApi(
+  invoiceId: string,
+  method: 'pix' | 'boleto',
+  provider: ChargeProvider = 'sicoob',
+): Promise<InvoiceChargeResult> {
+  const res = await adminFetch(`/api/admin/billing/invoices/${encodeURIComponent(invoiceId)}/charge`, {
+    method: 'POST',
+    body: JSON.stringify({ method, provider }),
+  });
+  const body = (await res.json().catch(() => ({}))) as InvoiceChargeResult & { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao emitir cobrança (${res.status}).`);
+  return body;
+}
+
+export type CollectionTimelineEntry = {
+  id: string;
+  milestoneCode: string;
+  channel: string;
+  status: string;
+  scheduledFor: string;
+  sentAt?: string | null;
+  skipReason?: string;
+};
+
+export async function runCollectionsJobViaAdminApi(runDate?: string): Promise<{
+  sent: number;
+  skipped: number;
+  failed: number;
+  processed: number;
+  internalAlerts: number;
+}> {
+  const res = await adminFetch('/api/admin/billing/jobs/run-collections', {
+    method: 'POST',
+    body: JSON.stringify(runDate ? { runDate } : {}),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    sent?: number;
+    skipped?: number;
+    failed?: number;
+    processed?: number;
+    internalAlerts?: number;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao executar régua (${res.status}).`);
+  return {
+    sent: body.sent ?? 0,
+    skipped: body.skipped ?? 0,
+    failed: body.failed ?? 0,
+    processed: body.processed ?? 0,
+    internalAlerts: body.internalAlerts ?? 0,
+  };
+}
+
+export async function getInvoiceCollectionsTimeline(
+  invoiceId: string,
+): Promise<CollectionTimelineEntry[]> {
+  const res = await adminFetch(
+    `/api/admin/billing/invoices/${encodeURIComponent(invoiceId)}/collections-timeline`,
+  );
+  const body = (await res.json().catch(() => ({}))) as {
+    timeline?: CollectionTimelineEntry[];
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar régua (${res.status}).`);
+  return body.timeline ?? [];
+}
+
+/** @deprecated Importe de `@/lib/finance-admin-api` */
+export {
+  assignManualReconciliationMatch,
+  confirmReconciliationMatchApi,
+  getReconciliationDetail,
+  importReconciliationFile,
+  listReconciliationBatches,
+  rejectReconciliationMatchApi,
+  rerunReconciliationSuggestions,
+  type ReconciliationBatch,
+  type ReconciliationLine,
+  type ReconciliationMatch,
+} from '@/lib/finance-admin-api';

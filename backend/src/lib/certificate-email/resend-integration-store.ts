@@ -4,6 +4,7 @@
  */
 import admin from 'firebase-admin';
 import { getAdminFirestore } from '../firebase-admin.js';
+import { protectSecretForStorage, revealSecretFromStorage } from '../integrations/secret-crypto.js';
 
 export type ResendEnvironment = 'sandbox' | 'production';
 
@@ -89,10 +90,10 @@ export async function writeResendIntegrationDoc(patch: ResendIntegrationPatch): 
   if (typeof patch.enabled === 'boolean') data.enabled = patch.enabled;
 
   const sandboxKey = trimNonEmpty(patch.apiKeySandbox);
-  if (sandboxKey) data.apiKeySandbox = sandboxKey;
+  if (sandboxKey) data.apiKeySandbox = protectSecretForStorage(sandboxKey);
 
   const productionKey = trimNonEmpty(patch.apiKeyProduction);
-  if (productionKey) data.apiKeyProduction = productionKey;
+  if (productionKey) data.apiKeyProduction = protectSecretForStorage(productionKey);
 
   const fromSandbox = trimNonEmpty(patch.fromAddressSandbox);
   if (fromSandbox) data.fromAddressSandbox = fromSandbox;
@@ -143,13 +144,13 @@ export function buildResendIntegrationPublic(
 
   const enabled = typeof doc?.enabled === 'boolean' ? doc.enabled : fallback.enabled;
 
-  const legacyKey = doc?.apiKey?.trim() || '';
+  const legacyKey = revealSecretFromStorage(doc?.apiKey) || '';
   const sandbox =
-    doc?.apiKeySandbox?.trim() ||
+    revealSecretFromStorage(doc?.apiKeySandbox) ||
     fallback.sandboxKey ||
     '';
   const production =
-    doc?.apiKeyProduction?.trim() ||
+    revealSecretFromStorage(doc?.apiKeyProduction) ||
     fallback.productionKey ||
     '';
 

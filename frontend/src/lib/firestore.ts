@@ -7,6 +7,7 @@ import {
   normalizeInscriptionCpfDigits,
 } from './event-registration-fields';
 import { initFirebase } from './firebase';
+import { getTenantId } from './tenant';
 import {
   getFirestore,
   collection,
@@ -1536,7 +1537,10 @@ const ASSOCIADOS_CNPJ_INDEX = 'associadosCnpjIndex';
 async function setAssociadoCnpjIndex(digits: string): Promise<void> {
   if (digits.length !== 14) return;
   const db = getDb();
-  await setDoc(doc(db, ASSOCIADOS_CNPJ_INDEX, digits), { updatedAt: serverTimestamp() });
+  await setDoc(doc(db, ASSOCIADOS_CNPJ_INDEX, digits), {
+    tenantId: getTenantId(),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 async function removeAssociadoCnpjIndex(digits: string): Promise<void> {
@@ -1560,7 +1564,11 @@ async function syncAssociadosCnpjIndexBatch(cnpjs: string[]): Promise<void> {
     const chunk = uniqueDigits.slice(i, i + chunkSize);
     const batch = writeBatch(db);
     chunk.forEach((digits) => {
-      batch.set(doc(db, ASSOCIADOS_CNPJ_INDEX, digits), { updatedAt: serverTimestamp() }, { merge: true });
+      batch.set(
+        doc(db, ASSOCIADOS_CNPJ_INDEX, digits),
+        { tenantId: getTenantId(), updatedAt: serverTimestamp() },
+        { merge: true },
+      );
     });
     await batch.commit();
   }
@@ -1584,6 +1592,7 @@ export type Aniversariante = {
 
 export type Associado = {
   id: string;
+  tenantId?: string;
   status?: 'ativo' | 'desativado' | 'em_negociacao';
   origem?: 'site' | 'admin';
   nome: string;
@@ -1903,6 +1912,7 @@ export async function createAssociado(data: Omit<Associado, 'id' | 'created_at' 
     }
     tx.set(newRef, {
       ...data,
+      tenantId: getTenantId(),
       status: data.status ?? 'ativo',
       created_at: new Date(),
       updated_at: new Date(),
@@ -1929,6 +1939,7 @@ export async function createAssociadoFromImport(
   const col = collection(db, 'associados');
   const docRef = await addDoc(col, {
     ...data,
+    tenantId: getTenantId(),
     status: data.status ?? 'ativo',
     created_at: new Date(),
     updated_at: new Date(),
@@ -2000,6 +2011,7 @@ export async function createSolicitacaoAssociacao(data: SolicitacaoAssociacao): 
   const col = collection(db, 'solicitacoesAssociacao');
   const payload = {
     ...data,
+    tenantId: getTenantId(),
     status: data.status ?? 'em_negociacao',
     created_at: new Date(),
     updated_at: new Date(),
@@ -2016,6 +2028,7 @@ export async function createAssociadoFromSite(
   const col = collection(db, 'associados');
   const ref = await addDoc(col, {
     ...data,
+    tenantId: getTenantId(),
     status: 'em_negociacao',
     origem: 'site',
     created_at: new Date(),

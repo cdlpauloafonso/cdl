@@ -1,0 +1,31 @@
+{
+  "rewrites": [
+    {
+      "source": "/noticias/",
+      "destination": "/noticias.html"
+    },
+    {
+      "source": "/noticias/:slug",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|WhatsApp|Twitterbot|LinkedInBot|Slackbot|Discordbot|TelegramBot|Pinterestbot|Google-Extended).*"
+        }
+      ],
+      "destination": "/api/og-preview?slug=:slug"
+    },
+    {
+      "source": "/noticias/:slug",
+      "destination": "/noticias/ver.html"
+    },
+    {
+      "source": "/m/:token/noticias/:slug",
+      "destination": "/m/:token/noticias/ver.html"
+    },
+    {
+      "source": "/institucional/campanhas/inscricao/",
+      "destination": "/institucional/campanhas/inscricao.html"
+    }
+  ]
+}

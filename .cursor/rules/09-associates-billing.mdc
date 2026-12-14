@@ -1,0 +1,44 @@
+---
+description: Associados, mensalidades, cobrança e conciliação (domínio crítico)
+globs: frontend/**/associ*,backend/**/*associ*,scripts/*associ*
+alwaysApply: false
+---
+
+# Associados e mensalidades
+
+## Domínio crítico
+
+Associados, planos, mensalidades, cobranças, inadimplência e notificações exigem rastreabilidade e LGPD.
+
+## Estado atual (2026-07-04)
+
+- Firestore: `associados`, `planos`, `beneficiosAssociados`, `associadosCnpjIndex`
+- Billing (local): `memberships`, `membershipInvoices`, `auditLogs`
+- API: `/api/admin/associates`, `/api/admin/billing/*`
+- Frontend: `associe-se`, `area-associado`, admin associados, `/admin/billing/invoices`
+- **Produção:** cadastro associados ✅ · mensalidade manual ⚠️ (deploy pendente) · Asaas mensalidade ⚪
+
+Roadmap: `docs/implementation/roadmap.md` (Fases A–F).
+
+## Regras obrigatórias (novo código)
+
+- Cobrança recorrente rastreável (invoice → charge → payment attempt).
+- Mensagem de cobrança: consentimento + LGPD; não enviar CPF/CNPJ completo em mensagens.
+- Baixa financeira **nunca** só no frontend.
+- Conciliação: registrar origem, banco, arquivo/API e **confiança do match**.
+- Ajuste manual: usuário, data, motivo em auditoria.
+
+## Régua de cobrança (alvo)
+
+D-7, D-3, D0, D+3, D+7, D+15, D+30 — WhatsApp, e-mail, portal.
+
+## Dados
+
+- Não versionar dumps reais (`associados-import.json` está no `.gitignore`).
+- Usar `associados-import.example.json` como referência de formato.
+
+## Multi-tenant
+
+`tenantId` em todo associado e cobrança. CNPJ único por tenant.
+
+Ver `docs/architecture/modules.md` §6–7.

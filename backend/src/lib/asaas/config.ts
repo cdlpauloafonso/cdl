@@ -1,4 +1,7 @@
 import { readAsaasIntegrationDoc, type AsaasEnvironment as AsaasEnvironmentDoc } from './integration-store.js';
+import { revealSecretFromStorage } from '../integrations/secret-crypto.js';
+import { resolveTenantId } from '../tenant.js';
+import { isTenantIntegrationModuleEnabled } from '../integrations/tenant-module-store.js';
 
 export type AsaasEnvironment = AsaasEnvironmentDoc;
 
@@ -40,16 +43,17 @@ export function isAsaasConfigured(): boolean {
 
 /**
  * Configuração consolidada: Firestore (admin) tem prioridade sobre .env.
- * Use em fluxos de pagamento / webhook / status.
+ * Use em fluxos de pagamento / webhook / status. `tenantId` é resolvido uma vez na rota
+ * (resolveTenantId(req)) e passado adiante — nunca redescoberto aqui dentro.
  */
-export async function getAsaasConfigEffective(): Promise<AsaasEffectiveConfig> {
+export async function getAsaasConfigEffective(tenantId: string = resolveTenantId()): Promise<AsaasEffectiveConfig> {
   const fallback = getAsaasConfig();
   const sandboxEnv = process.env.ASAAS_API_KEY_SANDBOX?.trim() ?? '';
   const productionEnv = process.env.ASAAS_API_KEY_PRODUCTION?.trim() ?? '';
 
   let doc = null;
   try {
-    doc = await readAsaasIntegrationDoc();
+    doc = await readAsaasIntegrationDoc(tenantId);
   } catch {
     doc = null;
   }
@@ -60,21 +64,28 @@ export async function getAsaasConfigEffective(): Promise<AsaasEffectiveConfig> {
       : fallback.env;
 
   const enabledDb = typeof doc?.enabled === 'boolean' ? doc.enabled : null;
-  const enabled = enabledDb !== null ? enabledDb : process.env.ASAAS_ENABLED !== 'false';
+  const selfEnabled = enabledDb !== null ? enabledDb : process.env.ASAAS_ENABLED !== 'false';
 
-  const sandboxKey = doc?.apiKeySandbox || sandboxEnv || (fallback.env === 'sandbox' ? fallback.apiKey : '');
+  const sandboxKey =
+    revealSecretFromStorage(doc?.apiKeySandbox) ||
+    sandboxEnv ||
+    (fallback.env === 'sandbox' ? fallback.apiKey : '');
   const productionKey =
-    doc?.apiKeyProduction || productionEnv || (fallback.env === 'production' ? fallback.apiKey : '');
+    revealSecretFromStorage(doc?.apiKeyProduction) ||
+    productionEnv ||
+    (fallback.env === 'production' ? fallback.apiKey : '');
 
   const apiKey = environment === 'production' ? productionKey : sandboxKey;
-  const webhookToken = doc?.webhookToken || fallback.webhookToken || '';
+  const webhookToken = revealSecretFromStorage(doc?.webhookToken) || fallback.webhookToken || '';
+
+  const platformLicensed = await isTenantIntegrationModuleEnabled(tenantId, 'asaas');
 
   return {
     env: environment,
     apiKey,
     webhookToken,
     baseUrl: baseUrlFor(environment),
-    enabled: Boolean(apiKey) && enabled,
+    enabled: platformLicensed && Boolean(apiKey) && selfEnabled,
   };
 }
 

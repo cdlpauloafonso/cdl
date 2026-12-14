@@ -1,0 +1,184 @@
+import { waitForFirebaseAuthUser } from '@/lib/admin-auth';
+import {
+  API_NOT_CONFIGURED_MESSAGE,
+  getApiBaseUrl,
+  isApiConfiguredForClient,
+} from '@/lib/api-base';
+
+const API_BASE = getApiBaseUrl();
+const FINANCE_PREFIX = '/api/admin/finance';
+
+async function financeFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  if (!isApiConfiguredForClient()) {
+    throw new Error(API_NOT_CONFIGURED_MESSAGE);
+  }
+  const user = await waitForFirebaseAuthUser();
+  if (!user) throw new Error('Sessão administrativa expirada. Faça login novamente.');
+  const token = await user.getIdToken();
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${token}`);
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  try {
+    return await fetch(`${API_BASE}${FINANCE_PREFIX}${path}`, { ...init, headers, cache: 'no-store' });
+  } catch {
+    throw new Error(
+      `Não foi possível contactar o servidor (${API_BASE}). Verifique se a API está no ar e se NEXT_PUBLIC_API_URL está correta.`,
+    );
+  }
+}
+
+export type ReconciliationBatch = {
+  id: string;
+  tenantId: string;
+  source: 'ofx' | 'csv' | 'cnab' | 'api' | 'manual';
+  bankCode?: string;
+  fileName?: string;
+  status: string;
+  lineCount: number;
+  matchedCount: number;
+  confirmedCount: number;
+  importedBy: string;
+  importedAt: string;
+};
+
+export type ReconciliationLine = {
+  id: string;
+  reconciliationId: string;
+  transactionDate: string;
+  amountCents: number;
+  description: string;
+  bankReference?: string;
+  matched: boolean;
+};
+
+export type ReconciliationMatch = {
+  id: string;
+  reconciliationId: string;
+  lineId: string;
+  membershipInvoiceId?: string;
+  confidence: 'high' | 'medium' | 'low' | 'manual';
+  matchedBy: 'auto' | 'user';
+  status: 'suggested' | 'confirmed' | 'rejected';
+  confirmedAt?: string;
+};
+
+export async function listReconciliationBatches(): Promise<ReconciliationBatch[]> {
+  const res = await financeFetch('/reconciliations');
+  const body = (await res.json().catch(() => ({}))) as {
+    batches?: ReconciliationBatch[];
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao listar conciliações (${res.status}).`);
+  return body.batches ?? [];
+}
+
+export async function importReconciliationFile(input: {
+  source: 'ofx' | 'csv';
+  fileName: string;
+  contentBase64: string;
+  bankCode?: string;
+}): Promise<{ batch: ReconciliationBatch; suggestionCount: number }> {
+  const res = await financeFetch('/reconciliations/import', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    batch?: ReconciliationBatch;
+    suggestionCount?: number;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao importar (${res.status}).`);
+  if (!body.batch) throw new Error('Resposta inválida do servidor.');
+  return { batch: body.batch, suggestionCount: body.suggestionCount ?? 0 };
+}
+
+export async function getReconciliationDetail(reconciliationId: string): Promise<{
+  batch: ReconciliationBatch;
+  lines: ReconciliationLine[];
+  matches: ReconciliationMatch[];
+}> {
+  const res = await financeFetch(`/reconciliations/${encodeURIComponent(reconciliationId)}`);
+  const body = (await res.json().catch(() => ({}))) as {
+    batch?: ReconciliationBatch;
+    lines?: ReconciliationLine[];
+    matches?: ReconciliationMatch[];
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar (${res.status}).`);
+  if (!body.batch) throw new Error('Conciliação não encontrada.');
+  return {
+    batch: body.batch,
+    lines: body.lines ?? [],
+    matches: body.matches ?? [],
+  };
+}
+
+export async function confirmReconciliationMatchApi(
+  reconciliationId: string,
+  matchId: string,
+  reason?: string,
+): Promise<void> {
+  const res = await financeFetch(
+    `/reconciliations/${encodeURIComponent(reconciliationId)}/matches/${encodeURIComponent(matchId)}/confirm`,
+    { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) },
+  );
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao confirmar (${res.status}).`);
+}
+
+export async function rejectReconciliationMatchApi(
+  reconciliationId: string,
+  matchId: string,
+  reason?: string,
+): Promise<void> {
+  const res = await financeFetch(
+    `/reconciliations/${encodeURIComponent(reconciliationId)}/matches/${encodeURIComponent(matchId)}/reject`,
+    { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) },
+  );
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao rejeitar (${res.status}).`);
+}
+
+export async function assignManualReconciliationMatch(
+  reconciliationId: string,
+  lineId: string,
+  membershipInvoiceId: string,
+): Promise<void> {
+  const res = await financeFetch(
+    `/reconciliations/${encodeURIComponent(reconciliationId)}/lines/${encodeURIComponent(lineId)}/match`,
+    { method: 'POST', body: JSON.stringify({ membershipInvoiceId }) },
+  );
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao vincular (${res.status}).`);
+}
+
+export async function rerunReconciliationSuggestions(reconciliationId: string): Promise<number> {
+  const res = await financeFetch(
+    `/reconciliations/${encodeURIComponent(reconciliationId)}/suggest-matches`,
+    { method: 'POST', body: '{}' },
+  );
+  const body = (await res.json().catch(() => ({}))) as { suggestionCount?: number; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao sugerir (${res.status}).`);
+  return body.suggestionCount ?? 0;
+}
+
+export type CashSummary = {
+  entradasCents: number;
+  saidasCents: number;
+  saldoCents: number;
+  pendentes: number;
+};
+
+export async function getCashSummaryViaAdminApi(): Promise<CashSummary> {
+  const res = await financeFetch('/cash/summary');
+  const body = (await res.json().catch(() => ({}))) as {
+    summary?: CashSummary;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar caixa (${res.status}).`);
+  return (
+    body.summary ?? { entradasCents: 0, saidasCents: 0, saldoCents: 0, pendentes: 0 }
+  );
+}

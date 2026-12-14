@@ -216,10 +216,10 @@ export default function AdminEventoCertificadosPage() {
       return 'Não foi possível carregar a configuração de e-mail. Verifique login admin, Firebase Admin no servidor e deploy do backend.';
     }
     if (!emailConfig.providerReady) {
-      return 'Resend ainda não configurado. Cadastre a API key em Admin → Configurações → APIs (Resend) ou defina RESEND_API_KEY no servidor.';
+      return 'Resend ainda não configurado. Cadastre a API key em Admin → Configurações → APIs e integrações → Resend ou defina RESEND_API_KEY no servidor.';
     }
     if (!emailConfig.enabled) {
-      return 'Envio preparado. Ative em Admin → Configurações → APIs (Resend) ou com CERTIFICATE_EMAIL_ENABLED=true no backend.';
+      return 'Envio preparado. Ative em Admin → Configurações → APIs e integrações → Resend ou com CERTIFICATE_EMAIL_ENABLED=true no backend.';
     }
     return null;
   }, [emailConfig, emailConfigLoaded]);

@@ -4,6 +4,8 @@ import {
   type ResendEnvironment,
   type ResendIntegrationPublic,
 } from './resend-integration-store.js';
+import { resolveTenantId } from '../tenant.js';
+import { isTenantIntegrationModuleEnabled } from '../integrations/tenant-module-store.js';
 
 export type CertificateEmailEffectiveConfig = {
   enabled: boolean;
@@ -85,7 +87,7 @@ export async function getCertificateEmailEffectiveConfig(): Promise<CertificateE
       ? doc.environment
       : fallbackEnv;
 
-  const enabled = doc?.enabled ?? envEnabled;
+  const enabledSelf = doc?.enabled ?? envEnabled;
 
   const legacyKey = doc?.apiKey?.trim() || '';
   const sandboxKey =
@@ -121,8 +123,11 @@ export async function getCertificateEmailEffectiveConfig(): Promise<CertificateE
     ? 'firestore'
     : envKeys.source;
 
+  const tenantId = resolveTenantId();
+  const platformLicensed = await isTenantIntegrationModuleEnabled(tenantId, 'resend');
+
   return {
-    enabled,
+    enabled: platformLicensed && Boolean(apiKey) && enabledSelf,
     providerReady: Boolean(apiKey),
     environment,
     apiKey,

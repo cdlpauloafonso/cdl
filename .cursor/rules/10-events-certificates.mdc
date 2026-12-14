@@ -1,0 +1,36 @@
+---
+description: Eventos, inscrições, credenciamento e certificados
+globs: frontend/**/event*,frontend/**/campanha*,frontend/**/inscri*,backend/**/*inscription*,backend/**/*credential*,backend/**/*certificate*
+alwaysApply: false
+---
+
+# Eventos e certificados
+
+## Módulos
+
+| Área | Paths principais |
+|------|------------------|
+| Eventos/campanhas | `firestore.ts`, `admin/eventos`, `institucional/campanhas` |
+| Inscrição pública | `POST /api/public/event-inscription` (preferir) |
+| Pagamento | `/api/asaas/inscription-payment/*` |
+| Credenciamento | `/api/credentialing/*`, `/m/:token` |
+| Certificados | `/api/events/:id/certificates/*`, Resend |
+
+## Regras
+
+- Não quebrar links públicos de inscrição (`/institucional/campanhas/inscricao?slug=...`).
+- Limite de vagas: contagem autoritativa no **backend** ao criar inscrição.
+- Cliente: usar `inscriptionWebCount` para UI; evitar agregação Firestore em páginas públicas.
+- Certificados: PDF gerado no backend; envio via Resend.
+- QR credenciamento: não expor token de acesso em regras Firestore legíveis.
+
+## Compatibilidade legado
+
+- Fallback write direto Firestore só em dev sem `NEXT_PUBLIC_API_URL`.
+- Manter `registrationConfig` e vouchers existentes.
+
+## Multi-tenant
+
+Eventos e slugs únicos por `tenantId`. Templates de certificado por tenant.
+
+Não reescrever fluxo de inscrição sem plano e compatibilidade.

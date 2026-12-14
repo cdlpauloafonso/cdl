@@ -5,12 +5,12 @@ import { AsaasApiError, asaasRequest } from '../lib/asaas/client.js';
 import {
   applyInscriptionVoucher,
   createAsaasInscriptionPayment,
-  handleAsaasWebhookPayload,
   loadInscriptionCheckoutForMethod,
   mapVoucherErrorToMessage,
   payAsaasInscriptionWithCreditCard,
   type InscriptionCheckoutMethod,
 } from '../lib/asaas/inscription-payment.js';
+import { dispatchAsaasWebhookPayload } from '../lib/asaas/webhook-dispatcher.js';
 import type { AsaasWebhookEvent } from '../lib/asaas/types.js';
 import {
   buildIntegrationPublic,
@@ -19,6 +19,9 @@ import {
   writeAsaasIntegrationDoc,
   type AsaasIntegrationPatch,
 } from '../lib/asaas/integration-store.js';
+import { resolveTenantId } from '../lib/tenant.js';
+import { requireTenantAccess } from '../lib/tenant-access.js';
+import { isTenantIntegrationModuleEnabled } from '../lib/integrations/tenant-module-store.js';
 
 const router = Router();
 
@@ -243,7 +246,7 @@ router.post('/webhook', async (req, res) => {
   }
 
   try {
-    await handleAsaasWebhookPayload(req.body as AsaasWebhookEvent);
+    await dispatchAsaasWebhookPayload(req.body as AsaasWebhookEvent);
     res.status(200).json({ received: true });
   } catch (err) {
     console.error('[asaas/webhook]', err);
@@ -255,12 +258,14 @@ router.post('/webhook', async (req, res) => {
 // Admin: leitura/escrita das credenciais (sempre mascaradas na resposta)
 // ---------------------------------------------------------------------------
 
-router.get('/integration', requireAdminAuth, async (_req, res) => {
-  const cfg = await getAsaasConfigEffective();
-  const doc = await readAsaasIntegrationDoc().catch(() => null);
+router.get('/integration', requireAdminAuth, requireTenantAccess, async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const cfg = await getAsaasConfigEffective(tenantId);
+  const doc = await readAsaasIntegrationDoc(tenantId).catch(() => null);
+  const platformEnabled = await isTenantIntegrationModuleEnabled(tenantId, 'asaas');
 
-  res.json(
-    buildIntegrationPublic(doc, {
+  res.json({
+    ...buildIntegrationPublic(doc, {
       environment: cfg.env,
       enabled: cfg.enabled,
       sandboxKey:
@@ -268,11 +273,21 @@ router.get('/integration', requireAdminAuth, async (_req, res) => {
       productionKey:
         doc?.apiKeyProduction || (cfg.env === 'production' ? cfg.apiKey : '') || '',
       webhookToken: cfg.webhookToken || '',
-    })
-  );
+    }),
+    platformEnabled,
+  });
 });
 
-router.put('/integration', requireAdminAuth, async (req, res) => {
+router.put('/integration', requireAdminAuth, requireTenantAccess, async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const platformEnabled = await isTenantIntegrationModuleEnabled(tenantId, 'asaas');
+  if (!platformEnabled) {
+    res.status(403).json({
+      error: 'Módulo Asaas não liberado para sua instituição. Contate o superadmin da plataforma.',
+    });
+    return;
+  }
+
   const body = (req.body ?? {}) as Partial<AsaasIntegrationPatch> & {
     clearSandboxKey?: boolean;
     clearProductionKey?: boolean;
@@ -289,7 +304,6 @@ router.put('/integration', requireAdminAuth, async (req, res) => {
       ...(body.environment === 'sandbox' || body.environment === 'production'
         ? { environment: body.environment }
         : {}),
-      ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
       ...(typeof body.apiKeySandbox === 'string' ? { apiKeySandbox: body.apiKeySandbox } : {}),
       ...(typeof body.apiKeyProduction === 'string'
         ? { apiKeyProduction: body.apiKeyProduction }
@@ -298,16 +312,16 @@ router.put('/integration', requireAdminAuth, async (req, res) => {
       ...(updatedBy ? { updatedBy } : {}),
     };
 
-    await writeAsaasIntegrationDoc(patch);
+    await writeAsaasIntegrationDoc(tenantId, patch);
 
-    if (body.clearSandboxKey) await clearAsaasIntegrationSecret('apiKeySandbox', updatedBy ?? undefined);
+    if (body.clearSandboxKey) await clearAsaasIntegrationSecret(tenantId, 'apiKeySandbox', updatedBy ?? undefined);
     if (body.clearProductionKey)
-      await clearAsaasIntegrationSecret('apiKeyProduction', updatedBy ?? undefined);
+      await clearAsaasIntegrationSecret(tenantId, 'apiKeyProduction', updatedBy ?? undefined);
     if (body.clearWebhookToken)
-      await clearAsaasIntegrationSecret('webhookToken', updatedBy ?? undefined);
+      await clearAsaasIntegrationSecret(tenantId, 'webhookToken', updatedBy ?? undefined);
 
-    const cfg = await getAsaasConfigEffective();
-    const doc = await readAsaasIntegrationDoc();
+    const cfg = await getAsaasConfigEffective(tenantId);
+    const doc = await readAsaasIntegrationDoc(tenantId);
     res.json(
       buildIntegrationPublic(doc, {
         environment: cfg.env,
@@ -326,8 +340,8 @@ router.put('/integration', requireAdminAuth, async (req, res) => {
 });
 
 /** Testa a chave atual fazendo uma chamada inofensiva no Asaas (lista 1 cliente). */
-router.post('/integration/test', requireAdminAuth, async (_req, res) => {
-  const cfg = await getAsaasConfigEffective();
+router.post('/integration/test', requireAdminAuth, requireTenantAccess, async (req, res) => {
+  const cfg = await getAsaasConfigEffective(resolveTenantId(req));
   if (!cfg.enabled) {
     res.status(503).json({
       ok: false,

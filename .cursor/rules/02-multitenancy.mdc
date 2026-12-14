@@ -1,0 +1,27 @@
+---
+description: Multi-tenancy — tenantId, isolamento e slugs por instituição
+alwaysApply: true
+---
+
+# Multi-tenancy
+
+**Estado atual:** `tenantId` ainda **não implementado**. Não inventar sem plano documentado.
+
+## Regras alvo (aplicar em código novo)
+
+- Toda tabela/coleção operacional deve ter `tenantId`.
+- Toda query deve filtrar por `tenantId`.
+- Slugs únicos **por tenant** (eventos, páginas, etc.).
+- Usuário **não pode** acessar dados de outro tenant.
+- Configurações visuais (logo, cores, domínio) são por tenant.
+- Módulos ativos são por `TenantModule`.
+
+## Resolução de tenant (alvo)
+
+Por domínio (`TenantDomain`) → `tenantId` → filtro em todas as operações.
+
+## Migração CDL
+
+Backfill `tenantId: cdl-paulo-afonso` nos dados existentes antes de segundo cliente.
+
+Não migrar em massa sem backup. Ver `docs/architecture/multitenancy.md`.

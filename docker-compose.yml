@@ -1,0 +1,84 @@
+# Ambiente local de desenvolvimento — Docker Compose
+# Uso: docker compose up -d
+# Documentação: docs/deployment/local-development.md
+
+name: cdl-platform
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cdl-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cdl
+      POSTGRES_PASSWORD: cdl_local_dev
+      POSTGRES_DB: cdl_platform
+    ports:
+      - '5432:5432'
+    volumes:
+      - cdl_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U cdl -d cdl_platform']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: cdl-redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    volumes:
+      - cdl_redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: cdl-mailpit
+    restart: unless-stopped
+    ports:
+      - '8025:8025' # UI web — http://localhost:8025
+      - '1025:1025' # SMTP
+    environment:
+      MP_MAX_MESSAGES: 5000
+
+  minio:
+    image: minio/minio:latest
+    container_name: cdl-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin_local
+    ports:
+      - '9000:9000' # API S3
+      - '9001:9001' # Console — http://localhost:9001
+    volumes:
+      - cdl_minio_data:/data
+
+  # Cria bucket padrão no MinIO (roda uma vez ao subir o stack)
+  minio-init:
+    image: minio/mc:latest
+    container_name: cdl-minio-init
+    depends_on:
+      minio:
+        condition: service_started
+    entrypoint: >
+      /bin/sh -c "
+      sleep 3;
+      mc alias set local http://minio:9000 minioadmin minioadmin_local;
+      mc mb -p local/cdl-local || true;
+      mc anonymous set download local/cdl-local || true;
+      echo 'Bucket cdl-local pronto';
+      "
+    restart: 'no'
+
+volumes:
+  cdl_postgres_data:
+  cdl_redis_data:
+  cdl_minio_data:

@@ -1,0 +1,503 @@
+<title>Auditoria de Arquitetura — CDL Paulo Afonso</title>
+<style>
+:root{
+  --bg:#eef1f6;
+  --surface:#ffffff;
+  --surface-2:#e4e9f2;
+  --ink:#131a2a;
+  --muted:#5b6472;
+  --line:#d3dae6;
+  --accent:#1e3a8a;
+  --accent-soft:#dce4f5;
+  --accent-ink:#0f2a63;
+  --good:#1f7a4d;
+  --good-soft:#dcf0e4;
+  --warn:#a8660a;
+  --warn-soft:#f7e8cf;
+  --crit:#b3261e;
+  --crit-soft:#f8dcda;
+  --font-display:"Iowan Old Style","Palatino Linotype","Book Antiqua",Georgia,serif;
+  --font-body:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font-mono:ui-monospace,"Cascadia Code","SF Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0b1220;
+    --surface:#121b2e;
+    --surface-2:#182338;
+    --ink:#e7eaf0;
+    --muted:#8b94a7;
+    --line:#26314a;
+    --accent:#7f9fef;
+    --accent-soft:#1c2a4a;
+    --accent-ink:#c3d3f7;
+    --good:#4fb984;
+    --good-soft:#173327;
+    --warn:#e0a83e;
+    --warn-soft:#3a2c12;
+    --crit:#e5675f;
+    --crit-soft:#3a1c1a;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0b1220;--surface:#121b2e;--surface-2:#182338;--ink:#e7eaf0;--muted:#8b94a7;--line:#26314a;
+  --accent:#7f9fef;--accent-soft:#1c2a4a;--accent-ink:#c3d3f7;
+  --good:#4fb984;--good-soft:#173327;--warn:#e0a83e;--warn-soft:#3a2c12;--crit:#e5675f;--crit-soft:#3a1c1a;
+}
+:root[data-theme="light"]{
+  --bg:#eef1f6;--surface:#ffffff;--surface-2:#e4e9f2;--ink:#131a2a;--muted:#5b6472;--line:#d3dae6;
+  --accent:#1e3a8a;--accent-soft:#dce4f5;--accent-ink:#0f2a63;
+  --good:#1f7a4d;--good-soft:#dcf0e4;--warn:#a8660a;--warn-soft:#f7e8cf;--crit:#b3261e;--crit-soft:#f8dcda;
+}
+*{box-sizing:border-box}
+body{margin:0}
+.page{
+  background:var(--bg);
+  color:var(--ink);
+  font-family:var(--font-body);
+  line-height:1.55;
+  min-height:100%;
+}
+.hero{
+  padding:3.2rem 1.5rem 2.4rem;
+  background:
+    radial-gradient(1200px 400px at 15% -10%, var(--accent-soft), transparent 60%),
+    var(--surface);
+  border-bottom:1px solid var(--line);
+}
+.hero-inner{max-width:960px;margin:0 auto}
+.eyebrow{
+  font-family:var(--font-mono);
+  font-size:.72rem;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+  color:var(--accent);
+  font-weight:600;
+}
+h1.title{
+  font-family:var(--font-display);
+  font-size:clamp(2rem,4.5vw,3rem);
+  margin:.4rem 0 .6rem;
+  text-wrap:balance;
+  font-weight:600;
+  letter-spacing:-.01em;
+}
+.subtitle{
+  color:var(--muted);
+  font-size:1.08rem;
+  max-width:62ch;
+  margin:0 0 1.4rem;
+}
+.meta-chips{display:flex;flex-wrap:wrap;gap:.5rem}
+.chip{
+  font-family:var(--font-mono);
+  font-size:.78rem;
+  padding:.32rem .7rem;
+  border-radius:999px;
+  background:var(--surface-2);
+  border:1px solid var(--line);
+  color:var(--muted);
+}
+.layout{
+  max-width:1180px;
+  margin:0 auto;
+  padding:2.4rem 1.5rem 5rem;
+  display:grid;
+  grid-template-columns:220px minmax(0,1fr);
+  gap:2.6rem;
+  align-items:start;
+}
+@media (max-width:860px){
+  .layout{grid-template-columns:1fr}
+}
+nav.toc{
+  position:sticky;
+  top:1.5rem;
+  font-size:.86rem;
+  border-left:2px solid var(--line);
+  padding-left:1rem;
+}
+@media (max-width:860px){
+  nav.toc{position:static;border-left:none;padding-left:0;border-bottom:1px solid var(--line);padding-bottom:1rem}
+}
+nav.toc div.toc-label{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:.6rem}
+nav.toc a{display:block;color:var(--muted);text-decoration:none;padding:.28rem 0;border-left:2px solid transparent;margin-left:-1.1rem;padding-left:1rem}
+nav.toc a:hover{color:var(--ink)}
+main{min-width:0}
+section{margin-bottom:3rem;scroll-margin-top:1.5rem}
+h2{
+  font-family:var(--font-display);
+  font-size:1.5rem;
+  border-bottom:1px solid var(--line);
+  padding-bottom:.5rem;
+  margin:0 0 1.1rem;
+  font-weight:600;
+}
+h3{
+  font-family:var(--font-body);
+  font-size:1.05rem;
+  font-weight:700;
+  margin:1.6rem 0 .6rem;
+  color:var(--accent-ink);
+}
+p{margin:.6rem 0}
+.lede{color:var(--muted);max-width:70ch}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:.88rem;min-width:520px}
+th,td{text-align:left;padding:.55rem .75rem;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--surface-2);font-family:var(--font-mono);font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:nowrap}
+tr:last-child td{border-bottom:none}
+code,.mono{font-family:var(--font-mono);font-size:.85em;background:var(--surface-2);padding:.05em .4em;border-radius:5px}
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:.9rem;margin:1rem 0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:1rem 1.1rem}
+.card h4{margin:0 0 .3rem;font-size:.95rem}
+.card p{margin:0;color:var(--muted);font-size:.85rem}
+.count{font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--accent);font-weight:700}
+
+.pill{display:inline-flex;align-items:center;gap:.35rem;font-family:var(--font-mono);font-size:.72rem;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:.22rem .6rem;border-radius:999px}
+.pill.crit{background:var(--crit-soft);color:var(--crit)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.minor{background:var(--surface-2);color:var(--muted)}
+
+.issue{border:1px solid var(--line);border-left-width:4px;border-radius:8px;background:var(--surface);padding:.85rem 1rem;margin-bottom:.7rem}
+.issue.crit{border-left-color:var(--crit)}
+.issue.warn{border-left-color:var(--warn)}
+.issue.minor{border-left-color:var(--line)}
+.issue-head{display:flex;align-items:center;gap:.6rem;margin-bottom:.3rem;flex-wrap:wrap}
+.issue-title{font-weight:700;font-size:.94rem}
+.issue p{margin:.25rem 0;color:var(--muted);font-size:.88rem}
+
+.diagram{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:1.4rem;display:flex;flex-direction:column;gap:.9rem}
+.diagram-row{display:flex;gap:.8rem;flex-wrap:wrap;align-items:stretch;justify-content:center}
+.node{border:1px solid var(--line);border-radius:10px;padding:.7rem .9rem;background:var(--surface-2);font-size:.82rem;min-width:150px;text-align:center}
+.node.accent{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
+.node .sub{display:block;color:var(--muted);font-size:.74rem;margin-top:.2rem;font-family:var(--font-mono)}
+.arrow-row{display:flex;justify-content:center;color:var(--muted);font-size:1.1rem;margin:-.3rem 0}
+
+.tree{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem;font-family:var(--font-mono);font-size:.82rem;overflow-x:auto;line-height:1.7;color:var(--ink)}
+.tree .dim{color:var(--muted)}
+.tree .hl{color:var(--accent);font-weight:600}
+
+.phase{display:grid;grid-template-columns:2.4rem 1fr;gap:.9rem;margin-bottom:1.1rem}
+.phase-num{font-family:var(--font-display);font-size:1.5rem;color:var(--accent);text-align:center}
+.phase-body h4{margin:0 0 .25rem;font-size:.98rem}
+.phase-body p{margin:0;color:var(--muted);font-size:.88rem}
+
+footer.note{max-width:70ch;color:var(--muted);font-size:.82rem;border-top:1px solid var(--line);padding-top:1rem;margin-top:2.5rem}
+ul.plain{margin:.4rem 0;padding-left:1.2rem}
+ul.plain li{margin:.25rem 0}
+</style>
+
+<div class="page">
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="eyebrow">Auditoria de arquitetura · 04 jul 2026</div>
+      <h1 class="title">CDL Paulo Afonso — raio-x do projeto</h1>
+      <p class="subtitle">Levantamento completo do backend, frontend e infraestrutura auxiliar, com um mapa dos pontos de atrito e uma proposta concreta de reorganização em módulos.</p>
+      <div class="meta-chips">
+        <span class="chip">Next.js 15 + TS</span>
+        <span class="chip">Express + TS</span>
+        <span class="chip">Prisma / PostgreSQL</span>
+        <span class="chip">Firebase / Firestore</span>
+        <span class="chip">Asaas (pagamentos)</span>
+        <span class="chip">Resend (email)</span>
+        <span class="chip">Netlify static export</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="toc">
+      <div class="toc-label">Neste relatório</div>
+      <a href="#visao-geral">Visão geral</a>
+      <a href="#backend">Backend</a>
+      <a href="#frontend">Frontend</a>
+      <a href="#auxiliares">Diretórios auxiliares</a>
+      <a href="#problemas">Problemas encontrados</a>
+      <a href="#proposta">Proposta de módulos</a>
+      <a href="#roadmap">Roadmap sugerido</a>
+    </nav>
+
+    <main>
+      <section id="visao-geral">
+        <h2>Visão geral</h2>
+        <p class="lede">O repositório <span class="mono">cdlpauloafonso</span> tem três partes: <span class="mono">cdl/</span> (o site — backend + frontend), e <span class="mono">formularios-inscricao/</span> (um script Python avulso que gera o formulário de inscrição em Word/PDF do evento "Cenários, Tendências &amp; Mercado 2026" — não faz parte da aplicação web).</p>
+        <p class="lede">O histórico de commits recente mostra o grosso do esforço atual concentrado num único domínio: <strong>eventos</strong> — inscrição, credenciamento por QR, pagamento (Asaas) e certificados por email (Resend). É a área mais nova, mais ativa e, como o relatório mostra adiante, também a mais duplicada.</p>
+        <p class="lede">Um ficheiro de regras do Cursor no repositório assinala: <em>"este projeto não roda localmente; não instalar Node/npm"</em> — o fluxo de trabalho já é orientado a deploy direto (aaPanel/PM2), não a ambiente local, o que é relevante para qualquer plano de reorganização faseada.</p>
+
+        <h3>Diagrama da arquitetura atual</h3>
+        <div class="diagram">
+          <div class="diagram-row">
+            <div class="node accent">Frontend Next.js<span class="sub">static export → Netlify</span></div>
+            <div class="node accent">Shell mobile /m/[token]<span class="sub">duplica ~18 rotas públicas</span></div>
+          </div>
+          <div class="arrow-row">↓ Firestore direto (70 ficheiros) · ↓ API própria (7 ficheiros)</div>
+          <div class="diagram-row">
+            <div class="node">Firestore<span class="sub">campanhas · inscrições · vouchers · credenciamento</span></div>
+            <div class="node accent">API Express<span class="sub">/backend</span></div>
+          </div>
+          <div class="arrow-row">↓</div>
+          <div class="diagram-row">
+            <div class="node">PostgreSQL / Prisma<span class="sub">páginas · notícias · diretoria · serviços · contato</span></div>
+            <div class="node">Firestore (via Admin SDK)<span class="sub">mesmas coleções de eventos, lado servidor</span></div>
+            <div class="node">Asaas<span class="sub">cobranças PIX/cartão/boleto</span></div>
+            <div class="node">Resend<span class="sub">envio de certificados</span></div>
+          </div>
+        </div>
+        <p class="lede">O ponto central: <strong>há duas fontes de verdade</strong>. O CMS institucional vive no Postgres via Prisma; tudo o que é evento/inscrição/pagamento/credenciamento vive no Firestore, acedido tanto direto do browser como pelo backend via Admin SDK. Nenhum dos dois lados documenta essa fronteira — descobre-se lendo o código.</p>
+      </section>
+
+      <section id="backend">
+        <h2>Backend <span class="mono" style="font-size:.7em;font-weight:400;color:var(--muted)">cdl/backend</span></h2>
+
+        <h3>Modelos Prisma (PostgreSQL)</h3>
+        <p class="lede">8 modelos, <strong>sem nenhuma relação (<span class="mono">@relation</span>) entre eles</strong> — todas as tabelas são independentes. Cobre só o CMS institucional; eventos/campanhas não aparecem aqui.</p>
+        <div class="table-wrap">
+          <table>
+            <tr><th>Model</th><th>Propósito</th></tr>
+            <tr><td class="mono">User</td><td>Utilizadores admin (login local)</td></tr>
+            <tr><td class="mono">Page</td><td>Páginas de conteúdo institucional</td></tr>
+            <tr><td class="mono">Director</td><td>Diretoria</td></tr>
+            <tr><td class="mono">Service</td><td>Serviços oferecidos</td></tr>
+            <tr><td class="mono">News</td><td>Notícias</td></tr>
+            <tr><td class="mono">ContactMessage</td><td>Mensagens do formulário de contacto</td></tr>
+            <tr><td class="mono">SiteSetting</td><td>Configurações chave/valor</td></tr>
+            <tr><td class="mono">About</td><td>Texto institucional "Sobre"</td></tr>
+          </table>
+        </div>
+
+        <h3>Rotas — <span class="count">16</span> ficheiros em <span class="mono">src/routes</span></h3>
+        <div class="table-wrap">
+          <table>
+            <tr><th>Ficheiro</th><th>Prefixo</th><th>Função</th></tr>
+            <tr><td class="mono">auth.ts</td><td class="mono">/api/auth</td><td>Login local (JWT) + dados do utilizador</td></tr>
+            <tr><td class="mono">pages.ts</td><td class="mono">/api/pages</td><td>CRUD páginas (Prisma)</td></tr>
+            <tr><td class="mono">directors.ts</td><td class="mono">/api/directors</td><td>CRUD diretoria (Prisma)</td></tr>
+            <tr><td class="mono">services.ts</td><td class="mono">/api/services</td><td>CRUD serviços (Prisma)</td></tr>
+            <tr><td class="mono">news.ts</td><td class="mono">/api/news</td><td>CRUD notícias, paginação por cursor (Prisma)</td></tr>
+            <tr><td class="mono">contact.ts</td><td class="mono">/api/contact</td><td>Formulário de contacto → grava + envia email SMTP</td></tr>
+            <tr><td class="mono">settings.ts</td><td class="mono">/api/settings</td><td>Config chave/valor do site (Prisma)</td></tr>
+            <tr><td class="mono">upload.ts</td><td class="mono">/api/upload</td><td>Upload de imagem para disco local</td></tr>
+            <tr><td class="mono">about.ts</td><td class="mono">/api/about</td><td>CRUD bloco "Sobre" (Prisma)</td></tr>
+            <tr><td class="mono">nossa-cidade.ts</td><td class="mono">/api/nossa-cidade</td><td>Lê conteúdo direto do Firestore (único caso de conteúdo simples fora do Postgres)</td></tr>
+            <tr><td class="mono">asaas.ts</td><td class="mono">/api/asaas</td><td>Cobranças de inscrição, vouchers, webhook, credenciais admin</td></tr>
+            <tr><td class="mono">admin-campaigns.ts</td><td class="mono">/api/admin/campaigns</td><td>Atualiza campanha/evento no Firestore via Admin SDK</td></tr>
+            <tr><td class="mono">public-inscriptions.ts</td><td class="mono">/api/public</td><td>Inscrição pública em evento</td></tr>
+            <tr><td class="mono">credentialing.ts</td><td><span class="pill crit">sem prefixo</span></td><td>Credenciamento/check-in — montado direto em <span class="mono">/api</span>, paths absolutos</td></tr>
+            <tr><td class="mono">certificates.ts</td><td class="mono">/api/events</td><td>Configura e envia certificados por email</td></tr>
+            <tr><td class="mono">resend-integration.ts</td><td class="mono">/api/resend</td><td>Credenciais/config do provedor Resend</td></tr>
+          </table>
+        </div>
+
+        <h3>Bibliotecas (<span class="mono">src/lib</span>) e integrações</h3>
+        <div class="card-grid">
+          <div class="card"><h4>Núcleo</h4><p><span class="mono">prisma.ts</span>, <span class="mono">email.ts</span> (SMTP), <span class="mono">firebase-admin.ts</span>, <span class="mono">admin-auth.ts</span></p></div>
+          <div class="card"><h4>Eventos / Firestore</h4><p><span class="mono">inscription-firestore.ts</span>, <span class="mono">create-event-inscription.ts</span>, <span class="mono">credentialing-access.ts</span>, <span class="mono">event-voucher.ts</span>, <span class="mono">mobile-webview-token.ts</span></p></div>
+          <div class="card"><h4>lib/asaas/</h4><p>client, config, types, integration-store e um <strong>ficheiro de ~630 linhas</strong> (<span class="mono">inscription-payment.ts</span>) com toda a regra de cobrança</p></div>
+          <div class="card"><h4>lib/certificate-email/</h4><p>config, template, geração de PDF (jsPDF + sharp), envio via Resend, processamento em lote</p></div>
+        </div>
+        <p class="lede">Autenticação está espalhada em <strong>três mecanismos</strong> sem módulo comum: <span class="mono">middleware/auth.ts</span> (JWT + fallback Firebase, ligado ao Postgres), <span class="mono">lib/admin-auth.ts</span> (só Firebase + Firestore) e um token fixo em <span class="mono">mobile-webview-token.ts</span>.</p>
+
+        <h3>Scripts e stack</h3>
+        <p class="lede"><span class="mono">deploy.sh</span> e <span class="mono">aapanel-deploy-inline.sh</span> fazem essencialmente o mesmo fluxo de deploy (git reset --hard, prisma generate, build, PM2) — o segundo é uma cópia "colável" do primeiro. Sem framework de testes, sem ESLint/Prettier configurados, sem validação de schema (zod/joi) nas rotas.</p>
+      </section>
+
+      <section id="frontend">
+        <h2>Frontend <span class="mono" style="font-size:.7em;font-weight:400;color:var(--muted)">cdl/frontend</span></h2>
+
+        <h3>Rotas — App Router, <span class="count">128</span> ficheiros em <span class="mono">src/app</span></h3>
+        <div class="table-wrap">
+          <table>
+            <tr><th>Secção</th><th>Ficheiros</th><th>O que é</th></tr>
+            <tr><td class="mono">admin</td><td class="count">65</td><td>Painel completo: agendamentos, associados, campanhas, carousel, certificados, credenciamento, livro-caixa, notícias, páginas, vagas de emprego…</td></tr>
+            <tr><td class="mono">m/[token]</td><td class="count">18</td><td><span class="pill crit">duplicação</span> Espelha quase toda a árvore pública para uma "WebView" do app móvel</td></tr>
+            <tr><td class="mono">institucional</td><td class="count">18</td><td>Campanhas, diretoria, nossa-cidade, eventos — mistura rotas <span class="mono">[slug]</span> com rotas por query-string para o mesmo conteúdo</td></tr>
+            <tr><td class="mono">servicos</td><td class="count">11</td><td>Listagem + <span class="mono">[slug]</span> genérico + páginas fixas dedicadas (auditório, certificado digital, vagas)</td></tr>
+            <tr><td class="mono">noticias</td><td class="count">5</td><td>Listagem + detalhe por slug + rota <span class="mono">ver</span> duplicada via query-string</td></tr>
+            <tr><td class="mono">associe-se / atendimento / area-associado / agendamentos / indicadores-economicos / cenariosetendencias2026</td><td class="count">9</td><td>Páginas públicas de domínio único, cada uma com seu layout</td></tr>
+            <tr><td class="mono">privacy / terms</td><td class="count">2</td><td>Estáticas, layout partilhado</td></tr>
+          </table>
+        </div>
+
+        <h3>Componentes (<span class="mono">src/components</span>)</h3>
+        <div class="card-grid">
+          <div class="card"><h4>mobile-web <span class="count">22</span></h4><p>Maior pasta — recria cada página pública como "Mobile*Page" para a shell <span class="mono">/m</span></p></div>
+          <div class="card"><h4>admin <span class="count">11</span></h4><p>Formulários e painéis administrativos por domínio</p></div>
+          <div class="card"><h4>event-credentialing <span class="count">5</span></h4><p>Módulo coeso: scanner QR, check-in, etiquetas</p></div>
+          <div class="card"><h4>home <span class="count">7</span></h4><p>Blocos da página inicial (Hero, Stats, CTA…)</p></div>
+          <div class="card"><h4>ui <span class="count">2</span></h4><p>Subaproveitada — só modais, sem botões/inputs/cards genéricos</p></div>
+          <div class="card"><h4>raiz (sem subpasta) <span class="count">9</span></h4><p>Mistura layout genérico (Header, Footer) com lógica de pagamento (Asaas, PIX)</p></div>
+        </div>
+
+        <h3>lib/ — <span class="count">60</span> ficheiros, o coração da duplicação</h3>
+        <p class="lede"><span class="mono">lib/firestore.ts</span> tem <strong>2238 linhas</strong> e cobre praticamente todos os domínios (páginas, notícias, eventos, inscrições, vouchers, campanhas). É chamado por <strong class="mono">70 ficheiros</strong>; a API Express própria (<span class="mono">lib/api.ts</span>) só é usada por <strong class="mono">7</strong> — sinal de uma migração para o backend próprio que começou mas não avançou. A config do Firebase (incluindo <span class="mono">apiKey</span>) está <strong>hardcoded no código-fonte</strong>, duplicada de novo em <span class="mono">netlify/edge-functions/news-social-preview.ts</span>.</p>
+      </section>
+
+      <section id="auxiliares">
+        <h2>Diretórios auxiliares</h2>
+        <div class="card-grid">
+          <div class="card"><h4>firebase/</h4><p>Regras Firestore, índices e config do projeto Firebase — legado da fase pré-Prisma, ainda ativo para eventos</p></div>
+          <div class="card"><h4>scripts/</h4><p>Importação de associados via Excel, atribuição de claim admin — utilitários avulsos, não versionados como parte de um módulo</p></div>
+          <div class="card"><h4>docs/ADMIN_SETUP.md</h4><p>Passo a passo para criar admin no Firebase — documentação do fluxo legado</p></div>
+          <div class="card"><h4>formularios-inscricao/</h4><p>Script Python isolado, gera o formulário de inscrição em Word/PDF de um evento específico — não integra com o site</p></div>
+        </div>
+      </section>
+
+      <section id="problemas">
+        <h2>Problemas encontrados</h2>
+        <p class="lede">Organizados por impacto. "Crítico" afeta segurança ou corretude; "Importante" é duplicação/manutenção que já está a custar tempo de desenvolvimento; "Menor" é consistência e polimento.</p>
+
+        <h3>Crítico</h3>
+        <div class="issue crit">
+          <div class="issue-head"><span class="pill crit">crítico</span><span class="issue-title">Chave de API do Firebase hardcoded no bundle do cliente</span></div>
+          <p><span class="mono">frontend/src/lib/firebase.ts</span> tem a config completa embutida no código-fonte, repetida literalmente em <span class="mono">netlify/edge-functions/news-social-preview.ts</span>. Devia vir de variável de ambiente e existir num único lugar.</p>
+        </div>
+        <div class="issue crit">
+          <div class="issue-head"><span class="pill crit">crítico</span><span class="issue-title">Erro genérico expõe mensagens internas</span></div>
+          <p>O handler de erro global do backend responde <span class="mono">500</span> com <span class="mono">err.message</span> cru — pode vazar detalhes do Prisma ou de integrações em produção.</p>
+        </div>
+        <div class="issue crit">
+          <div class="issue-head"><span class="pill crit">crítico</span><span class="issue-title">Rota de credenciamento montada sem prefixo</span></div>
+          <p><span class="mono">credentialing.ts</span> é montado como <span class="mono">app.use('/api', credentialing)</span>, com paths absolutos internos. Já forçou um ajuste ad-hoc de ordem no <span class="mono">index.ts</span> para não colidir com <span class="mono">/api/asaas/*</span> — risco real a cada nova rota adicionada.</p>
+        </div>
+        <div class="issue crit">
+          <div class="issue-head"><span class="pill crit">crítico</span><span class="issue-title">Sem validação de schema nas rotas</span></div>
+          <p>Validação de entrada é manual e inconsistente (<span class="mono">if (!title) …</span>); nenhuma rota usa zod/joi. Fácil de deixar passar dados malformados para o Prisma ou Firestore.</p>
+        </div>
+
+        <h3>Importante</h3>
+        <div class="issue warn">
+          <div class="issue-head"><span class="pill warn">importante</span><span class="issue-title">Duas fontes de verdade sem fronteira documentada</span></div>
+          <p>CMS institucional em Postgres/Prisma; eventos/inscrições/pagamentos/credenciamento em Firestore. Nada no código sinaliza isso — descobre-se lendo rota a rota.</p>
+        </div>
+        <div class="issue warn">
+          <div class="issue-head"><span class="pill warn">importante</span><span class="issue-title">"God files" concentrando regra de negócio</span></div>
+          <p><span class="mono">frontend/lib/firestore.ts</span> (2238 linhas) e <span class="mono">backend/lib/asaas/inscription-payment.ts</span> (~630 linhas) cobrem múltiplos domínios cada um.</p>
+        </div>
+        <div class="issue warn">
+          <div class="issue-head"><span class="pill warn">importante</span><span class="issue-title">Integração Asaas e Resend quase espelhadas, copiadas</span></div>
+          <p><span class="mono">integration-store.ts</span> (Asaas) e <span class="mono">resend-integration-store.ts</span> implementam o mesmo padrão quase linha a linha; o mesmo se repete nas rotas <span class="mono">asaas.ts</span> / <span class="mono">resend-integration.ts</span>.</p>
+        </div>
+        <div class="issue warn">
+          <div class="issue-head"><span class="pill warn">importante</span><span class="issue-title">Três mecanismos de autenticação, sem módulo comum</span></div>
+          <p>Backend: JWT+Firebase híbrido, <span class="mono">requireAdminAuth</span> e token fixo de webview. Frontend: verificação de admin duplicada entre <span class="mono">admin-auth.ts</span> e <span class="mono">admin-client-write-guard.ts</span>, sem <span class="mono">AuthContext</span> central.</p>
+        </div>
+        <div class="issue warn">
+          <div class="issue-head"><span class="pill warn">importante</span><span class="issue-title">Shell mobile duplica quase o site inteiro</span></div>
+          <p>18 rotas + 22 componentes em <span class="mono">/m/[token]</span> recriam cada página pública em vez de reutilizar os mesmos componentes com um layout parametrizado.</p>
+        </div>
+        <div class="issue warn">
+          <div class="issue-head"><span class="pill warn">importante</span><span class="issue-title">Rotas duplicadas para o mesmo conteúdo</span></div>
+          <p>Notícias e campanhas existem em rota <span class="mono">[slug]</span> <em>e</em> em rota <span class="mono">ver</span>/<span class="mono">inscricao</span> via query-string, resolvendo para o mesmo componente.</p>
+        </div>
+        <div class="issue warn">
+          <div class="issue-head"><span class="pill warn">importante</span><span class="issue-title">Scripts de deploy duplicados</span></div>
+          <p><span class="mono">deploy.sh</span> e <span class="mono">aapanel-deploy-inline.sh</span> fazem o mesmo, um é a cópia "colável" do outro — risco de deriva ao atualizar só um.</p>
+        </div>
+
+        <h3>Menor</h3>
+        <div class="issue minor">
+          <div class="issue-head"><span class="pill minor">menor</span><span class="issue-title">Inconsistências de nomenclatura e local</span></div>
+          <p><span class="mono">ServiciosView.tsx</span> (erro de digitação), <span class="mono">nossa-cidade-economic-indicators.tsx</span> é o único <span class="mono">.tsx</span> dentro de <span class="mono">constants/</span>, <span class="mono">nossa-cidade.ts</span> usa Firestore enquanto páginas equivalentes usam Postgres.</p>
+        </div>
+        <div class="issue minor">
+          <div class="issue-head"><span class="pill minor">menor</span><span class="issue-title">Sem testes automatizados nem lint configurado</span></div>
+          <p>Nem backend nem frontend têm suíte de testes; backend não tem ESLint/Prettier no <span class="mono">package.json</span>.</p>
+        </div>
+        <div class="issue minor">
+          <div class="issue-head"><span class="pill minor">menor</span><span class="issue-title">Biblioteca de UI subaproveitada</span></div>
+          <p><span class="mono">components/ui/</span> só tem 2 modais; botões/inputs/cards genéricos ficam duplicados inline nas páginas.</p>
+        </div>
+      </section>
+
+      <section id="proposta">
+        <h2>Proposta de organização por módulos</h2>
+        <p class="lede">A ideia central: tornar explícita a fronteira que já existe implicitamente (CMS × Eventos), unificar auth e integrações duplicadas, e isolar os "god files" em módulos de domínio. Sem mudar tecnologia — só reorganizar.</p>
+
+        <h3>Backend</h3>
+        <div class="tree">backend/src/
+├── <span class="hl">modules/</span>
+│&nbsp;&nbsp;├── <span class="hl">cms/</span>              <span class="dim"># páginas, notícias, diretoria, serviços, sobre, contato, upload — Prisma</span>
+│&nbsp;&nbsp;├── <span class="hl">auth/</span>             <span class="dim"># unifica JWT, verificação Firebase e guarda admin num único módulo</span>
+│&nbsp;&nbsp;├── <span class="hl">events/</span>           <span class="dim"># campanhas, inscrições, vouchers, credenciamento — Firestore</span>
+│&nbsp;&nbsp;├── <span class="hl">payments/asaas/</span>    <span class="dim"># client · customer · checkout · voucher · webhook (dividido do ficheiro de 630 linhas)</span>
+│&nbsp;&nbsp;└── <span class="hl">notifications/</span>
+│&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;├── integrations/    <span class="dim"># integration-store genérico, parametrizado por provider (Asaas/Resend)</span>
+│&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;├── certificate-email/
+│&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;└── contact-email/
+├── <span class="hl">shared/</span>
+│&nbsp;&nbsp;├── prisma.ts · firebase-admin.ts
+│&nbsp;&nbsp;├── errors.ts        <span class="dim"># AppError + handler único que distingue erro esperado de inesperado</span>
+│&nbsp;&nbsp;└── validation/      <span class="dim"># schemas zod por módulo</span>
+└── index.ts               <span class="dim"># só wiring: cada módulo expõe seu router com prefixo próprio e explícito</span></div>
+
+        <h3>Frontend</h3>
+        <div class="tree">frontend/src/
+├── <span class="hl">modules/</span>
+│&nbsp;&nbsp;├── <span class="hl">cms/</span>              <span class="dim"># cliente da API própria para páginas/notícias/diretoria/serviços</span>
+│&nbsp;&nbsp;├── <span class="hl">events/</span>           <span class="dim"># campanhas · inscrições · credenciamento · vouchers · certificados</span>
+│&nbsp;&nbsp;├── <span class="hl">payments/asaas/</span>
+│&nbsp;&nbsp;└── <span class="hl">auth/</span>              <span class="dim"># AuthContext + useAuth() — substitui admin-auth.ts + admin-client-write-guard.ts</span>
+├── components/
+│&nbsp;&nbsp;├── ui/            <span class="dim"># expandir: Button, Input, Card, Modal base</span>
+│&nbsp;&nbsp;├── layout/        <span class="dim"># Header, Footer, ConditionalLayout, WhatsAppButton</span>
+│&nbsp;&nbsp;├── admin/…
+│&nbsp;&nbsp;└── public/        <span class="dim"># por domínio: campanhas/, servicos/, institucional/, home/</span>
+└── app/…                  <span class="dim"># rotas mantêm-se; /m passa a reusar componentes de public/ com variant="mobile"</span></div>
+        <p class="lede">Note que <span class="mono">firestore.ts</span> não desaparece de imediato — divide-se por domínio dentro de <span class="mono">modules/*/data.ts</span>, o que já resolve a maior parte da dor de manutenção mesmo antes de qualquer decisão sobre migrar tudo para a API própria.</p>
+      </section>
+
+      <section id="roadmap">
+        <h2>Roadmap sugerido</h2>
+        <p class="lede">Em fases porque cada uma depende da anterior: não compensa modularizar antes de fechar os riscos de segurança, nem tentar eliminar a duplicação estrutural grande (shell mobile) antes de auth e integrações estarem unificadas.</p>
+
+        <div class="phase">
+          <div class="phase-num">0</div>
+          <div class="phase-body">
+            <h4>Higiene de segurança rápida</h4>
+            <p>Mover a chave do Firebase para variável de ambiente (remover a cópia duplicada no edge function), esconder <span class="mono">err.message</span> em produção, corrigir o prefixo da rota de credenciamento. Baixo esforço, sem mudança estrutural.</p>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-num">1</div>
+          <div class="phase-body">
+            <h4>Unificar autenticação</h4>
+            <p>Um módulo <span class="mono">auth</span> único no backend; <span class="mono">AuthContext</span>/<span class="mono">useAuth()</span> único no frontend, substituindo as duas verificações de admin duplicadas.</p>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-num">2</div>
+          <div class="phase-body">
+            <h4>Modularizar o backend</h4>
+            <p>Dividir <span class="mono">inscription-payment.ts</span>, criar o <span class="mono">integration-store</span> genérico partilhado por Asaas/Resend, mover rotas para <span class="mono">modules/</span> com prefixos explícitos.</p>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-num">3</div>
+          <div class="phase-body">
+            <h4>Modularizar o frontend</h4>
+            <p>Quebrar <span class="mono">firestore.ts</span> por domínio, expandir <span class="mono">components/ui</span>, mover os componentes soltos da raiz (Asaas, PIX, campanhas) para subpastas próprias.</p>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-num">4</div>
+          <div class="phase-body">
+            <h4>Eliminar a duplicação estrutural grande</h4>
+            <p>Unificar <span class="mono">/m/[token]</span> com as páginas públicas via layout parametrizado; unificar as rotas <span class="mono">slug</span> vs <span class="mono">ver</span> de notícias e campanhas.</p>
+          </div>
+        </div>
+        <div class="phase">
+          <div class="phase-num">5</div>
+          <div class="phase-body">
+            <h4>Qualidade contínua</h4>
+            <p>Validação de schema (zod) nas rotas, testes automatizados mínimos nos módulos críticos (pagamentos, credenciamento), unificar os dois scripts de deploy num só parametrizável.</p>
+          </div>
+        </div>
+      </section>
+
+      <footer class="note">
+        Relatório gerado por leitura direta do código em <span class="mono">c:\cdlpauloafonso</span> (sem alterações). Contagens de ficheiros e linhas refletem o estado do repositório em 04/07/2026.
+      </footer>
+    </main>
+  </div>
+</div>

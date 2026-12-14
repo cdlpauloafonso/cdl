@@ -9,6 +9,7 @@ import {
   updateCarouselSlide,
   type CarouselSlide,
 } from '@/lib/firestore';
+import { uploadAdminImage } from '@/lib/imgbb-upload';
 
 type CarouselSlideEditorProps = {
   mode: 'create' | 'edit';
@@ -31,6 +32,9 @@ export function CarouselSlideEditor({ mode, slideId }: CarouselSlideEditorProps)
   const [formData, setFormData] = useState(emptyForm);
   const [editingSlide, setEditingSlide] = useState<CarouselSlide | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [imageUploading, setImageUploading] = useState(false);
+  const [imageError, setImageError] = useState('');
+  const [localPreview, setLocalPreview] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -83,6 +87,12 @@ export function CarouselSlideEditor({ mode, slideId }: CarouselSlideEditorProps)
     };
   }, [mode, slideId]);
 
+  useEffect(() => {
+    return () => {
+      if (localPreview) URL.revokeObjectURL(localPreview);
+    };
+  }, [localPreview]);
+
   const handleAddButton = () => {
     setFormData({
       ...formData,
@@ -132,43 +142,43 @@ export function CarouselSlideEditor({ mode, slideId }: CarouselSlideEditorProps)
       router.push('/admin/carousel');
     } catch (error) {
       console.error('Erro ao salvar slide:', error);
+      alert(
+        error instanceof Error
+          ? error.message
+          : 'Erro ao salvar o slide. Verifique sua conexão e tente novamente.',
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
 
-    const apiKey = process.env.NEXT_PUBLIC_IMGBB_KEY;
-    if (!apiKey || apiKey.includes('NEXT_PUBLIC_IMGBB_KEY')) {
-      alert(
-        'Erro: Chave da API ImgBB não está configurada. Por favor, configure a variável de ambiente NEXT_PUBLIC_IMGBB_KEY.'
-      );
-      return;
+    if (localPreview) {
+      URL.revokeObjectURL(localPreview);
     }
-
-    const uploadFormData = new FormData();
-    uploadFormData.append('image', file);
-    uploadFormData.append('key', apiKey);
+    const objectUrl = URL.createObjectURL(file);
+    setLocalPreview(objectUrl);
+    setImageError('');
+    setImageUploading(true);
 
     try {
-      const response = await fetch('https://api.imgbb.com/1/upload', {
-        method: 'POST',
-        body: uploadFormData,
-      });
-
-      const data = await response.json();
-      if (data.success) {
-        setFormData({ ...formData, photo: data.data.url });
-      } else {
-        console.error('Erro na resposta da API ImgBB:', data);
-        alert(`Erro ao fazer upload: ${data.error?.message || 'Resposta inválida da API'}`);
-      }
+      const url = await uploadAdminImage(file);
+      setFormData((prev) => ({ ...prev, photo: url }));
+      URL.revokeObjectURL(objectUrl);
+      setLocalPreview(null);
     } catch (error) {
       console.error('Erro ao fazer upload da imagem:', error);
-      alert('Erro ao fazer upload da imagem. Verifique sua conexão e tente novamente.');
+      const message =
+        error instanceof Error ? error.message : 'Erro ao fazer upload da imagem.';
+      setImageError(message);
+      alert(message);
+    } finally {
+      setImageUploading(false);
+      input.value = '';
     }
   };
 
@@ -271,13 +281,24 @@ export function CarouselSlideEditor({ mode, slideId }: CarouselSlideEditorProps)
               type="file"
               accept="image/*"
               onChange={handleImageUpload}
-              className="h-10 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-cdl-blue focus:ring-2 focus:ring-cdl-blue"
+              disabled={imageUploading || isSubmitting}
+              className="h-10 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-cdl-blue focus:ring-2 focus:ring-cdl-blue disabled:opacity-50"
             />
-            {formData.photo && (
+            {imageUploading && (
+              <p className="mt-2 text-sm text-gray-500">Enviando imagem…</p>
+            )}
+            {imageError && <p className="mt-2 text-sm text-red-600">{imageError}</p>}
+            {(localPreview || formData.photo) && (
               <div className="mt-2">
-                <img src={formData.photo} alt="Preview" className="h-32 rounded-lg object-cover" />
+                <img
+                  src={localPreview || formData.photo}
+                  alt="Preview"
+                  className="h-32 rounded-lg object-cover"
+                />
                 <p className="mt-2 text-xs text-gray-500">
-                  Com imagem enviada, título e descrição tornam-se opcionais.
+                  {localPreview && !formData.photo
+                    ? 'Pré-visualização local — aguarde o envio concluir.'
+                    : 'Com imagem enviada, título e descrição tornam-se opcionais.'}
                 </p>
               </div>
             )}
@@ -345,7 +366,7 @@ export function CarouselSlideEditor({ mode, slideId }: CarouselSlideEditorProps)
           <div className="grid grid-cols-1 gap-2 sm:flex">
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || imageUploading}
               className="rounded-lg bg-cdl-blue px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-cdl-blue-dark disabled:opacity-50"
             >
               {isSubmitting ? 'Salvando...' : mode === 'edit' ? 'Atualizar' : 'Criar'}

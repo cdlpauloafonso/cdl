@@ -9,6 +9,8 @@ import {
   writeResendIntegrationDoc,
   type ResendIntegrationPatch,
 } from '../lib/certificate-email/resend-integration-store.js';
+import { resolveTenantId } from '../lib/tenant.js';
+import { isTenantIntegrationModuleEnabled } from '../lib/integrations/tenant-module-store.js';
 
 const router = Router();
 
@@ -59,18 +61,30 @@ router.get('/integration/status', requireAdminAuth, async (_req, res) => {
   });
 });
 
-router.get('/integration', requireAdminAuth, async (_req, res) => {
+router.get('/integration', requireAdminAuth, async (req, res) => {
   const cfg = await getCertificateEmailEffectiveConfig();
   const doc = await readResendIntegrationDoc().catch(() => null);
-  res.json(
-    buildResendIntegrationPublic(doc, {
+  const tenantId = resolveTenantId(req);
+  const platformEnabled = await isTenantIntegrationModuleEnabled(tenantId, 'resend');
+  res.json({
+    ...buildResendIntegrationPublic(doc, {
       ...envFallbackForPublic(),
       enabled: cfg.enabled,
     }),
-  );
+    platformEnabled,
+  });
 });
 
 router.put('/integration', requireAdminAuth, async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const platformEnabled = await isTenantIntegrationModuleEnabled(tenantId, 'resend');
+  if (!platformEnabled) {
+    res.status(403).json({
+      error: 'Módulo Resend não liberado para sua instituição. Contate o superadmin da plataforma.',
+    });
+    return;
+  }
+
   const body = (req.body ?? {}) as Partial<ResendIntegrationPatch> & {
     clearSandboxKey?: boolean;
     clearProductionKey?: boolean;
@@ -85,7 +99,6 @@ router.put('/integration', requireAdminAuth, async (req, res) => {
       ...(body.environment === 'sandbox' || body.environment === 'production'
         ? { environment: body.environment }
         : {}),
-      ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
       ...(typeof body.apiKeySandbox === 'string' ? { apiKeySandbox: body.apiKeySandbox } : {}),
       ...(typeof body.apiKeyProduction === 'string'
         ? { apiKeyProduction: body.apiKeyProduction }

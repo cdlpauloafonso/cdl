@@ -1,8 +1,11 @@
 # Dependencies
 node_modules/
 
-# Environment (somente local — nunca commitar segredos)
+# Environment — nunca commitar segredos reais
 .env
+.env.*
+!.env.example
+!.env.*.example
 .env.local
 .env.*.local
 .env_api
@@ -16,20 +19,53 @@ dist/
 .next/
 out/
 build/
+coverage/
 *.tsbuildinfo
 
-# Prisma
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Prisma (migrações locais — schema permanece versionado)
 backend/prisma/migrations/
 
-# Uploads (optional: remove if you want to track uploads)
+# Uploads e artefatos locais
 backend/uploads/
+
+# Chaves e certificados
+*.pem
+*.key
+firebase-service-account*.json
+serviceAccount*.json
+**/service-account*.json
+
+# Dados pessoais / importações (não versionar dumps reais)
+scripts/associados-import.json
+scripts/*-import.json
+!scripts/*-import.example.json
 
 # IDE / OS
 .idea/
-.vscode/
+.vscode/settings.json
 .DS_Store
-*.log
-npm-debug.log*
+Thumbs.db
 
 # Next
 frontend/.next/
+
+# Verificação local / scratch SDD (logs de teste)
+docs/deployment/_verify-raw/
+.superpowers/
+
+# Agent local
+.claude/
+
+
+# Emit JS ao lado do TS em packages (usar tsc/tsx)
+packages/**/*.js
+packages/**/*.js.map
+

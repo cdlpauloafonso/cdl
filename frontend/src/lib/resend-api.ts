@@ -26,6 +26,7 @@ export type ResendIntegrationStatus = {
 export type ResendIntegrationPublic = {
   environment: ResendEnvironment;
   enabled: boolean;
+  platformEnabled?: boolean;
   hasSandboxKey: boolean;
   hasProductionKey: boolean;
   apiKeySandboxMasked: string;

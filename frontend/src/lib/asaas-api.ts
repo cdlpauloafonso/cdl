@@ -162,6 +162,7 @@ function normalizeInscriptionPaymentResponse(
 export type AsaasIntegrationPublic = {
   environment: 'sandbox' | 'production';
   enabled: boolean;
+  platformEnabled?: boolean;
   hasSandboxKey: boolean;
   hasProductionKey: boolean;
   hasWebhookToken: boolean;

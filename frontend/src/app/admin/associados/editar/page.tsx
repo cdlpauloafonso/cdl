@@ -3,7 +3,8 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { getAssociadoById, updateAssociado, type Associado } from '@/lib/firestore';
+import { getAssociadoForAdmin } from '@/lib/associates-admin-api';
+import { updateAssociado, type Associado } from '@/lib/firestore';
 import { getPlanos, type Plano } from '@/lib/firestore-planos';
 import {
   buildEnderecoLinha,
@@ -120,7 +121,7 @@ function EditarAssociadoContent() {
 
     (async () => {
       try {
-        const data = await getAssociadoById(id);
+        const data = await getAssociadoForAdmin(id);
         if (cancelled) return;
         if (data) {
           const normalized = normalizeAssociadoForEditForm(data);
@@ -396,10 +397,18 @@ function EditarAssociadoContent() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
             </svg>
           </Link>
-          <div>
+          <div className="flex-1">
             <h1 className="text-2xl font-bold text-gray-900">Editar Associado</h1>
             <p className="mt-1 text-cdl-gray-text">Atualizar informações do associado</p>
           </div>
+          {associado?.id && (
+            <Link
+              href={`/admin/associados/financeiro?id=${encodeURIComponent(associado.id)}`}
+              className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-100"
+            >
+              Financeiro
+            </Link>
+          )}
         </div>
       </div>
 

@@ -89,3 +89,182 @@ model About {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
+
+// ---------------------------------------------------------------------------
+// Billing (Etapa 8) — associados/planos permanecem no Firestore por enquanto;
+// associateId/planId abaixo são referências opacas (string) a esses documentos.
+// tenantId é coluna simples (sem FK Institution) até a Etapa 6/12 do roadmap.
+// Ver docs/modules/billing.md e packages/core/src/billing/types.ts.
+// ---------------------------------------------------------------------------
+
+enum MembershipStatus {
+  pending
+  active
+  paused
+  cancelled
+}
+
+enum MembershipInvoiceStatus {
+  draft
+  open
+  paid
+  overdue
+  cancelled
+  written_off
+}
+
+enum PaymentChargeStatus {
+  pending
+  confirmed
+  overdue
+  cancelled
+  refunded
+}
+
+enum PaymentMethod {
+  boleto
+  pix
+  credit_card
+  transfer
+  other
+}
+
+enum PaymentAdjustmentType {
+  discount
+  waiver
+  refund
+  penalty
+  other
+}
+
+/// Gateway/banco que emitiu a cobrança. Sicoob é a conta principal de mensalidades;
+/// Asaas segue disponível (e é o único usado hoje em inscrições de eventos).
+enum PaymentProvider {
+  asaas
+  sicoob
+}
+
+model Membership {
+  id                String             @id @default(cuid())
+  tenantId          String             @default("cdl-paulo-afonso")
+  associateId       String
+  planId            String
+  planName          String?
+  status            MembershipStatus   @default(pending)
+  amountCents       Int?
+  startedAt         DateTime
+  endedAt           DateTime?
+  nextBillingPeriod String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  createdBy         String?
+  updatedBy         String?
+  invoices          MembershipInvoice[]
+
+  @@index([tenantId, associateId])
+  @@index([tenantId, status])
+}
+
+model MembershipInvoice {
+  id             String                   @id @default(cuid())
+  tenantId       String                   @default("cdl-paulo-afonso")
+  membershipId   String
+  membership     Membership               @relation(fields: [membershipId], references: [id])
+  associateId    String
+  associateName  String?
+  billingPeriod  String
+  amountCents    Int
+  dueDate        DateTime
+  status         MembershipInvoiceStatus  @default(draft)
+  paidAt         DateTime?
+  description    String?
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  charges        PaymentCharge[]
+  adjustments    PaymentAdjustment[]
+
+  @@unique([tenantId, membershipId, billingPeriod])
+  @@index([tenantId, status])
+  @@index([tenantId, associateId])
+}
+
+model PaymentCharge {
+  id                  String                @id @default(cuid())
+  tenantId            String                @default("cdl-paulo-afonso")
+  membershipInvoiceId String
+  invoice             MembershipInvoice     @relation(fields: [membershipInvoiceId], references: [id])
+  associateId         String
+  amountCents         Int
+  provider            PaymentProvider       @default(asaas)
+  method              PaymentMethod
+  status              PaymentChargeStatus   @default(pending)
+  externalId          String?
+  externalCustomerId  String?
+  paymentUrl          String?               @db.Text
+  barcode             String?
+  pixCopyPaste        String?               @db.Text
+  dueDate             DateTime
+  idempotencyKey      String?
+  confirmedAt         DateTime?
+  lastWebhookEventId  String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  attempts            PaymentAttempt[]
+
+  @@unique([provider, externalId])
+  @@unique([provider, idempotencyKey])
+  @@index([tenantId, status])
+  @@index([tenantId, membershipInvoiceId])
+}
+
+model PaymentAttempt {
+  id              String              @id @default(cuid())
+  tenantId        String              @default("cdl-paulo-afonso")
+  paymentChargeId String
+  charge          PaymentCharge       @relation(fields: [paymentChargeId], references: [id])
+  status          PaymentChargeStatus
+  externalEventId String?
+  rawPayloadRef   String?
+  errorMessage    String?             @db.Text
+  createdAt       DateTime            @default(now())
+
+  @@index([tenantId, paymentChargeId])
+}
+
+model PaymentAdjustment {
+  id                  String                 @id @default(cuid())
+  tenantId            String                 @default("cdl-paulo-afonso")
+  membershipInvoiceId String
+  invoice             MembershipInvoice      @relation(fields: [membershipInvoiceId], references: [id])
+  type                PaymentAdjustmentType
+  amountCents         Int
+  reason              String                 @db.Text
+  approvedBy          String
+  createdAt           DateTime               @default(now())
+
+  @@index([tenantId, membershipInvoiceId])
+}
+
+model BillingAuditLog {
+  id         String   @id @default(cuid())
+  tenantId   String   @default("cdl-paulo-afonso")
+  action     String
+  entityType String
+  entityId   String
+  userId     String?
+  userEmail  String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([tenantId, entityType, entityId])
+  @@index([tenantId, createdAt])
+}
+
+/// PK = id do evento Asaas — dedupe atômico de webhook via constraint de unicidade.
+model BillingWebhookEvent {
+  id          String   @id
+  tenantId    String
+  invoiceId   String?
+  paymentId   String?
+  processedAt DateTime @default(now())
+}

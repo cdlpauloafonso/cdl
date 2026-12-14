@@ -1,0 +1,40 @@
+---
+description: Testes, qualidade, TypeScript e validação
+alwaysApply: true
+---
+
+# Testes e qualidade
+
+## Estado atual
+
+Testes automatizados **não identificados** no repo. CI **não configurado**.
+
+## Padrões para código novo
+
+- TypeScript estrito; sem `any` desnecessário.
+- Validação de entrada com **Zod** (ou equivalente) em rotas novas.
+- Switch exaustivo em unions TypeScript.
+- Imports no topo do arquivo.
+- Diff mínimo — não refatorar além do pedido.
+
+## Testes prioritários (quando implementar)
+
+1. Isolamento `tenantId`
+2. Webhooks (idempotência, token inválido)
+3. Inscrição (limite, CPF duplicado)
+4. Auth admin
+5. Fluxo pagamento sandbox
+
+## Antes de PR/commit (quando autorizado)
+
+```bash
+cd frontend && npm run lint && npx tsc --noEmit
+cd backend && npm run build
+```
+
+## Qualidade de arquivos
+
+- Evitar crescer `firestore.ts` — extrair por domínio.
+- Arquivos > 500 linhas: considerar divisão em etapa planejada.
+
+Estratégia futura: `docs/quality/testing-strategy.md` (Etapa 13).
