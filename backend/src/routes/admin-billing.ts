@@ -9,6 +9,7 @@ import {
   listMemberships,
   updateMembership,
 } from '../modules/billing/membership-repository.js';
+import { cancelOpenInvoice } from '../modules/billing/cancel-invoice.js';
 import {
   currentBillingPeriod,
   generateMonthlyInvoices,
@@ -22,6 +23,15 @@ import { buildAging } from '../modules/billing/aging.js';
 import { createMembershipInvoiceCharge } from '../lib/asaas/membership-billing-payment.js';
 import { createMembershipInvoiceChargeSicoob } from '../lib/sicoob/membership-billing-payment.js';
 import { SicoobApiError } from '../lib/sicoob/client.js';
+import { verifyOpenSicoobInvoice } from '../lib/sicoob/boleto-settlement.js';
+import {
+  enqueueInvoiceWhatsApp,
+  getInvoiceBoletoPdf,
+  sendInvoiceNoticeEmails,
+  sendInvoiceWhatsApp,
+  type BoletoNotifyScope,
+} from '../modules/billing/boleto-delivery.js';
+import { associateCobrancaUrl } from '../modules/billing/associate-cobrancas.js';
 import { getCollectionRule, saveCollectionRule } from '../modules/collections/collection-rule-repository.js';
 import { listTimelineForInvoice } from '../modules/collections/timeline-repository.js';
 import { runCollectionScheduler } from '../modules/collections/scheduler.js';
@@ -136,6 +146,133 @@ router.post('/invoices/:invoiceId/charge', async (req, res) => {
             : err instanceof SicoobApiError
               ? 502
               : 502;
+    res.status(status).json({ error: msg });
+  }
+});
+
+function deliveryErrorStatus(err: unknown): { status: number; error: string } {
+  const error = err instanceof Error ? err.message : 'Erro ao preparar o boleto.';
+  if (error === 'Fatura não encontrada.' || error === 'Associado não encontrado.') return { status: 404, error };
+  if (error === 'SICOOB_NOT_CONFIGURED' || error === 'SICOOB_BOLETO_ACCOUNT_NOT_CONFIGURED') {
+    return { status: 503, error };
+  }
+  if (err instanceof SicoobApiError) return { status: 422, error };
+  return { status: 422, error };
+}
+
+function parseNotifyScope(value: unknown): BoletoNotifyScope {
+  if (value === 'upcoming' || value === 'both' || value === 'overdue') return value;
+  return 'overdue';
+}
+
+/** PDF oficial do boleto (segunda via Sicoob) para imprimir. */
+router.get('/invoices/:invoiceId/boleto-pdf', async (req, res) => {
+  if (!requireDb(res)) return;
+  const tenantId = resolveTenantId(req);
+  const invoiceId = String(req.params.invoiceId ?? '').trim();
+  try {
+    const result = await getInvoiceBoletoPdf(tenantId, invoiceId);
+    res.json(result);
+  } catch (err) {
+    const mapped = deliveryErrorStatus(err);
+    res.status(mapped.status).json({ error: mapped.error });
+  }
+});
+
+/** Envia um título pelo WhatsApp (ComunicaChat). */
+router.post('/invoices/:invoiceId/send-whatsapp', async (req, res) => {
+  if (!requireDb(res)) return;
+  const tenantId = resolveTenantId(req);
+  const invoiceId = String(req.params.invoiceId ?? '').trim();
+  try {
+    await sendInvoiceWhatsApp(tenantId, invoiceId);
+    res.json({ ok: true });
+  } catch (err) {
+    const mapped = deliveryErrorStatus(err);
+    res.status(mapped.status).json({ error: mapped.error });
+  }
+});
+
+/** E-mail das cobranças vencidas e/ou a vencer, agrupadas por associado. */
+router.post('/invoices/notify-email', async (req, res) => {
+  if (!requireDb(res)) return;
+  const tenantId = resolveTenantId(req);
+  const scope = parseNotifyScope(req.body?.scope);
+  const upcomingDays = Math.min(90, Math.max(1, Number(req.body?.upcomingDays) || 7));
+  try {
+    const result = await sendInvoiceNoticeEmails(tenantId, scope, upcomingDays);
+    res.json(result);
+  } catch (err) {
+    const mapped = deliveryErrorStatus(err);
+    res.status(mapped.status).json({ error: mapped.error });
+  }
+});
+
+/** Coloca os títulos filtrados na fila de WhatsApp já usada pelo ComunicaChat. */
+router.post('/invoices/notify-whatsapp', async (req, res) => {
+  if (!requireDb(res)) return;
+  const tenantId = resolveTenantId(req);
+  const admin = getAdmin(req);
+  const scope = parseNotifyScope(req.body?.scope);
+  const upcomingDays = Math.min(90, Math.max(1, Number(req.body?.upcomingDays) || 7));
+  try {
+    const result = await enqueueInvoiceWhatsApp(tenantId, scope, upcomingDays, admin?.email ?? admin?.uid ?? 'admin');
+    res.json(result);
+  } catch (err) {
+    const mapped = deliveryErrorStatus(err);
+    res.status(mapped.status).json({ error: mapped.error });
+  }
+});
+
+/** Consulta o boleto no Sicoob e quita se já estiver liquidado. */
+router.post('/invoices/:invoiceId/verify-payment', async (req, res) => {
+  if (!requireDb(res)) return;
+  const tenantId = resolveTenantId(req);
+  const invoiceId = String(req.params.invoiceId ?? '').trim();
+  if (!invoiceId) {
+    res.status(400).json({ error: 'ID da fatura inválido.' });
+    return;
+  }
+
+  try {
+    const result = await verifyOpenSicoobInvoice(tenantId, invoiceId);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    const mapped = deliveryErrorStatus(err);
+    const msg = err instanceof Error ? err.message : mapped.error;
+    const status = msg.includes('não encontrada') ? 404 : mapped.status;
+    res.status(status).json({ error: msg });
+  }
+});
+
+/** Cancela título em aberto ou vencido e baixa o boleto no Sicoob. */
+router.post('/invoices/:invoiceId/cancel', async (req, res) => {
+  if (!requireDb(res)) return;
+  const admin = getAdmin(req);
+  if (!admin?.uid) {
+    res.status(401).json({ error: 'Administrador não identificado.' });
+    return;
+  }
+
+  const tenantId = resolveTenantId(req);
+  const invoiceId = String(req.params.invoiceId ?? '').trim();
+  if (!invoiceId) {
+    res.status(400).json({ error: 'ID da fatura inválido.' });
+    return;
+  }
+
+  try {
+    const invoice = await cancelOpenInvoice({
+      tenantId,
+      invoiceId,
+      userId: admin.uid,
+      userEmail: admin.email,
+    });
+    res.json({ ok: true, invoice });
+  } catch (err) {
+    const mapped = deliveryErrorStatus(err);
+    const msg = err instanceof Error ? err.message : mapped.error;
+    const status = msg.includes('não encontrada') ? 404 : mapped.status;
     res.status(status).json({ error: msg });
   }
 });
@@ -266,6 +403,17 @@ router.patch('/memberships/:membershipId', async (req, res) => {
 });
 
 /** Histórico financeiro do associado. */
+router.get('/associates/:associateId/cobrancas-link', async (req, res) => {
+  if (!requireDb(res)) return;
+  const tenantId = resolveTenantId(req);
+  const associateId = String(req.params.associateId ?? '').trim();
+  if (!associateId) {
+    res.status(400).json({ error: 'Associado inválido.' });
+    return;
+  }
+  res.json({ url: associateCobrancaUrl(tenantId, associateId) });
+});
+
 router.get('/associates/:associateId/financeiro', async (req, res) => {
   if (!requireDb(res)) return;
   const tenantId = resolveTenantId(req);
@@ -287,40 +435,6 @@ router.get('/associates/:associateId/financeiro', async (req, res) => {
   } catch (err) {
     console.error('[admin-billing] financeiro', associateId, err);
     res.status(500).json({ error: 'Erro ao carregar histórico financeiro.' });
-  }
-});
-
-/** Prévia de faturamento da competência (O3). */
-router.get('/preview', async (req, res) => {
-  if (!requireDb(res)) return;
-  const tenantId = resolveTenantId(req);
-  const billingPeriod = String(req.query.billingPeriod ?? '').trim() || currentBillingPeriod();
-
-  try {
-    const preview = await buildBillingPreview(tenantId, billingPeriod);
-    res.json({ tenantId, preview });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Erro ao montar prévia.';
-    const status = msg.includes('Competência inválida') ? 400 : 500;
-    if (status === 500) console.error('[admin-billing] preview', err);
-    res.status(status).json({ error: msg });
-  }
-});
-
-/** Inadimplência agregada por associado (O8). */
-router.get('/aging', async (req, res) => {
-  if (!requireDb(res)) return;
-  const tenantId = resolveTenantId(req);
-  const asOf = String(req.query.asOf ?? '').trim() || undefined;
-
-  try {
-    const aging = await buildAging(tenantId, asOf);
-    res.json({ tenantId, aging });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Erro ao montar aging.';
-    const status = msg.includes('Data inválida') ? 400 : 500;
-    if (status === 500) console.error('[admin-billing] aging', err);
-    res.status(status).json({ error: msg });
   }
 });
 
@@ -406,6 +520,38 @@ router.get('/invoices/:invoiceId/collections-timeline', async (req, res) => {
     res.json({ tenantId, invoiceId, timeline });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao carregar histórico.' });
+  }
+});
+
+/** Prévia da competência (O3) — contagens por bucket antes/depois de gerar. */
+router.get('/preview', async (req, res) => {
+  if (!requireDb(res)) return;
+  const tenantId = resolveTenantId(req);
+  const billingPeriod = String(req.query.billingPeriod ?? '').trim() || currentBillingPeriod();
+  try {
+    const preview = await buildBillingPreview(tenantId, billingPeriod);
+    res.json({ tenantId, preview });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erro ao montar prévia.';
+    const status = /inválid|YYYY-MM/i.test(msg) ? 400 : 500;
+    if (status === 500) console.error('[admin-billing] preview', err);
+    res.status(status).json({ error: msg });
+  }
+});
+
+/** Aging / inadimplência (O8). */
+router.get('/aging', async (req, res) => {
+  if (!requireDb(res)) return;
+  const tenantId = resolveTenantId(req);
+  const asOf = String(req.query.asOf ?? '').trim() || undefined;
+  try {
+    const aging = await buildAging(tenantId, asOf);
+    res.json({ tenantId, aging });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erro ao montar aging.';
+    const status = /inválid|YYYY-MM-DD/i.test(msg) ? 400 : 500;
+    if (status === 500) console.error('[admin-billing] aging', err);
+    res.status(status).json({ error: msg });
   }
 });
 

@@ -4,13 +4,19 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   createInvoiceChargeViaAdminApi,
+  enqueueInvoiceWhatsAppViaAdminApi,
   fetchBillingPreview,
+  getAssociateCobrancasLink,
   generateInvoicesViaAdminApi,
   getInvoiceCollectionsTimeline,
   listInvoicesForAdmin,
+  cancelInvoiceViaAdminApi,
+  verifyInvoicePaymentViaAdminApi,
   markInvoicePaidViaAdminApi,
   runCollectionsJobViaAdminApi,
+  sendOverdueEmailsViaAdminApi,
   type BillingPreviewResult,
+  type BoletoNotifyScope,
   type InvoiceChargeResult,
   type ChargeProvider,
   type CollectionTimelineEntry,
@@ -18,8 +24,20 @@ import {
   type MembershipInvoiceStatus,
   type PreviewBucket,
 } from '@/lib/billing-admin-api';
+import { InvoiceBoletoButtons } from '@/components/admin/billing/InvoiceBoletoButtons';
 import { formatCentsBRL, INVOICE_STATUS_LABEL } from '@/lib/money-utils';
 import { isApiConfiguredForClient, API_NOT_CONFIGURED_MESSAGE } from '@/lib/api-base';
+import { openPdf } from '@/lib/open-pdf';
+
+function competenceLabel(billingPeriod: string, dueDate: string): string {
+  if (/^\d{4}-\d{2}$/.test(billingPeriod)) {
+    const [year, month] = billingPeriod.split('-');
+    return `${month}/${year}`;
+  }
+  const [year, month] = dueDate.slice(0, 10).split('-');
+  if (year && month) return `${month}/${year}`;
+  return billingPeriod;
+}
 
 function currentPeriod(): string {
   const d = new Date();
@@ -42,19 +60,24 @@ export default function AdminBillingInvoicesPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'todos' | MembershipInvoiceStatus>('todos');
   const [periodFilter, setPeriodFilter] = useState('');
+  const [previewPeriod, setPreviewPeriod] = useState(currentPeriod);
+  const [preview, setPreview] = useState<BillingPreviewResult | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [payingId, setPayingId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const [payReason, setPayReason] = useState('');
   const [payModalId, setPayModalId] = useState<string | null>(null);
   const [chargingId, setChargingId] = useState<string | null>(null);
   const [chargeResult, setChargeResult] = useState<InvoiceChargeResult | null>(null);
   const [runningCollections, setRunningCollections] = useState(false);
+  const [notifyScope, setNotifyScope] = useState<BoletoNotifyScope>('overdue');
+  const [upcomingDays, setUpcomingDays] = useState(7);
+  const [notifying, setNotifying] = useState<'email' | 'whatsapp' | null>(null);
   const [timelineInvoiceId, setTimelineInvoiceId] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<CollectionTimelineEntry[]>([]);
   const [loadingTimeline, setLoadingTimeline] = useState(false);
-  const [previewPeriod, setPreviewPeriod] = useState(currentPeriod);
-  const [preview, setPreview] = useState<BillingPreviewResult | null>(null);
-  const [loadingPreview, setLoadingPreview] = useState(false);
 
   const load = useCallback(async () => {
     if (!isApiConfiguredForClient()) {
@@ -112,7 +135,6 @@ export default function AdminBillingInvoicesPage() {
     setGenerating(true);
     setError(null);
     try {
-      // Mesma competência da prévia (evita gerar mês A olhando prévia do mês B).
       const period = previewPeriod.trim() || periodFilter.trim() || currentPeriod();
       setPreviewPeriod(period);
       setPeriodFilter(period);
@@ -174,6 +196,65 @@ export default function AdminBillingInvoicesPage() {
     }
   };
 
+  const handleNotifyEmail = async () => {
+    setNotifying('email');
+    setError(null);
+    try {
+      const result = await sendOverdueEmailsViaAdminApi({ scope: notifyScope, upcomingDays });
+      const extra = result.errors.length > 0 ? ` ${result.errors.join(' | ')}` : '';
+      alert(`E-mail: ${result.sent} enviado(s), ${result.skipped} sem e-mail, ${result.failed} falha(s).${extra}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao enviar e-mails.');
+    } finally {
+      setNotifying(null);
+    }
+  };
+
+  const handleNotifyWhatsApp = async () => {
+    setNotifying('whatsapp');
+    setError(null);
+    try {
+      const result = await enqueueInvoiceWhatsAppViaAdminApi({ scope: notifyScope, upcomingDays });
+      alert(
+        `Fila WhatsApp criada para ${result.queued} associado(s), com os títulos agrupados num link. ${result.skipped} ficaram de fora (sem telefone ou opt-out). O envio segue em Comunicação → WhatsApp.`,
+      );
+      window.location.assign(`/admin/comunicacao/whatsapp/detalhe?id=${encodeURIComponent(result.broadcastId)}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao criar a fila de WhatsApp.');
+    } finally {
+      setNotifying(null);
+    }
+  };
+
+  const handleVerify = async (invoiceId: string) => {
+    setVerifyingId(invoiceId);
+    try {
+      const result = await verifyInvoicePaymentViaAdminApi(invoiceId);
+      alert(result.message);
+      if (result.paid) await load();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erro ao verificar o pagamento.');
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
+  const handleCancel = async (invoiceId: string) => {
+    const ok = window.confirm(
+      'Cancelar este título? O boleto é baixado no Sicoob e deixa de poder ser pago.',
+    );
+    if (!ok) return;
+    setCancellingId(invoiceId);
+    try {
+      await cancelInvoiceViaAdminApi(invoiceId);
+      await load();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erro ao cancelar o título.');
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
   const handleMarkPaid = async () => {
     if (!payModalId) return;
     setPayingId(payModalId);
@@ -182,7 +263,6 @@ export default function AdminBillingInvoicesPage() {
       setPayModalId(null);
       setPayReason('');
       await load();
-      await loadPreview();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Erro ao quitar fatura.');
     } finally {
@@ -264,6 +344,54 @@ export default function AdminBillingInvoicesPage() {
         )}
       </div>
 
+      <div className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-gray-200 bg-white p-4">
+        <label className="text-sm text-gray-700">
+          Títulos
+          <select
+            value={notifyScope}
+            onChange={(e) => setNotifyScope(e.target.value as BoletoNotifyScope)}
+            className="mt-1 block rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          >
+            <option value="overdue">Vencidos</option>
+            <option value="upcoming">A vencer</option>
+            <option value="both">Vencidos e a vencer</option>
+          </select>
+        </label>
+        {notifyScope !== 'overdue' && (
+          <label className="text-sm text-gray-700">
+            Dias à frente
+            <input
+              type="number"
+              min={1}
+              max={90}
+              value={upcomingDays}
+              onChange={(e) => setUpcomingDays(Number(e.target.value) || 7)}
+              className="mt-1 block w-24 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            />
+          </label>
+        )}
+        <button
+          type="button"
+          onClick={() => void handleNotifyEmail()}
+          disabled={notifying !== null || !isApiConfiguredForClient()}
+          className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
+        >
+          {notifying === 'email' ? 'Enviando e-mail…' : 'Enviar por e-mail'}
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleNotifyWhatsApp()}
+          disabled={notifying !== null || !isApiConfiguredForClient()}
+          className="rounded-lg border border-emerald-300 px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+        >
+          {notifying === 'whatsapp' ? 'Criando fila…' : 'Fila WhatsApp'}
+        </button>
+        <p className="max-w-md text-xs text-gray-500">
+          Abrir títulos junta os boletos do associado numa página em retrato, com QR Code Pix grande.
+          E-mail e fila de WhatsApp mandam esse link, um associado por mensagem.
+        </p>
+      </div>
+
       <div className="mb-6 flex flex-wrap gap-3">
         <select
           value={statusFilter}
@@ -281,7 +409,8 @@ export default function AdminBillingInvoicesPage() {
           value={periodFilter}
           onChange={(e) => setPeriodFilter(e.target.value)}
           className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
-          placeholder="Competência"
+          aria-label="Mês do vencimento"
+          title="Mês do vencimento"
         />
         <button type="button" onClick={load} className="rounded-lg border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50">
           Atualizar
@@ -312,7 +441,14 @@ export default function AdminBillingInvoicesPage() {
             <tbody className="divide-y">
               {invoices.map((inv) => (
                 <tr key={inv.id} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 font-medium">{inv.billingPeriod}</td>
+                  <td className="px-4 py-3 font-medium">
+                    {competenceLabel(inv.billingPeriod, inv.dueDate)}
+                    {inv.billingPeriod.startsWith('sicoob-') && (
+                      <span className="mt-1 block text-xs font-normal text-gray-500">
+                        Boleto {inv.billingPeriod.slice('sicoob-'.length)}
+                      </span>
+                    )}
+                  </td>
                   <td className="px-4 py-3">
                     <Link
                       href={`/admin/associados/financeiro?id=${encodeURIComponent(inv.associateId)}`}
@@ -320,6 +456,17 @@ export default function AdminBillingInvoicesPage() {
                     >
                       {inv.associateName || inv.associateId}
                     </Link>
+                    <button
+                      type="button"
+                      className="mt-1 block text-xs font-medium text-emerald-700 hover:underline"
+                      onClick={() => {
+                        void getAssociateCobrancasLink(inv.associateId)
+                          .then((url) => window.open(url, '_blank', 'noopener,noreferrer'))
+                          .catch((err: unknown) => alert(err instanceof Error ? err.message : 'Falha ao abrir cobranças.'));
+                      }}
+                    >
+                      Abrir títulos
+                    </button>
                   </td>
                   <td className="px-4 py-3">{inv.dueDate}</td>
                   <td className="px-4 py-3">{formatCentsBRL(inv.amountCents)}</td>
@@ -338,6 +485,10 @@ export default function AdminBillingInvoicesPage() {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-2">
+                      <InvoiceBoletoButtons
+                        invoiceId={inv.id}
+                        canSend={inv.status === 'open' || inv.status === 'overdue'}
+                      />
                       <button
                         type="button"
                         onClick={() => void openTimeline(inv.id)}
@@ -388,6 +539,22 @@ export default function AdminBillingInvoicesPage() {
                           >
                             Marcar pago
                           </button>
+                          <button
+                            type="button"
+                            disabled={verifyingId === inv.id}
+                            onClick={() => void handleVerify(inv.id)}
+                            className="text-sm font-medium text-cdl-blue hover:underline disabled:opacity-50"
+                          >
+                            {verifyingId === inv.id ? 'Verificando…' : 'Verificar'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={cancellingId === inv.id}
+                            onClick={() => void handleCancel(inv.id)}
+                            className="text-sm font-medium text-red-700 hover:underline disabled:opacity-50"
+                          >
+                            {cancellingId === inv.id ? 'Cancelando…' : 'Cancelar'}
+                          </button>
                         </>
                       )}
                     </div>
@@ -422,14 +589,13 @@ export default function AdminBillingInvoicesPage() {
               </a>
             )}
             {chargeResult.boletoPdfUrl && (
-              <a
-                href={chargeResult.boletoPdfUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => openPdf(chargeResult.boletoPdfUrl ?? '', 'boleto.pdf')}
                 className="mt-3 inline-block text-sm text-cdl-blue hover:underline"
               >
                 Abrir boleto (PDF)
-              </a>
+              </button>
             )}
             {chargeResult.pix?.payload && (
               <div className="mt-4">

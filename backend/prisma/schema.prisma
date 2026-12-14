@@ -203,6 +203,7 @@ model PaymentCharge {
   paymentUrl          String?               @db.Text
   barcode             String?
   pixCopyPaste        String?               @db.Text
+  pixPayload          String?               @db.Text
   dueDate             DateTime
   idempotencyKey      String?
   confirmedAt         DateTime?

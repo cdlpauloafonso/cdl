@@ -46,6 +46,19 @@ export async function findInvoiceByMembershipPeriod(
   return row ? toRecord(row) : null;
 }
 
+/** `YYYY-MM` do filtro da tela. Boleto importado guarda `sicoob-{nossoNumero}`, então o mês casa pelo vencimento. */
+function dueMonthBounds(period: string): { gte: Date; lt: Date } | null {
+  const match = /^(\d{4})-(\d{2})$/.exec(period);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!year || month < 1 || month > 12) return null;
+  return {
+    gte: new Date(Date.UTC(year, month - 1, 1)),
+    lt: new Date(Date.UTC(year, month, 1)),
+  };
+}
+
 export async function listInvoices(
   tenantId: string,
   filters?: {
@@ -55,15 +68,22 @@ export async function listInvoices(
     membershipId?: string;
   },
 ): Promise<MembershipInvoiceRecord[]> {
+  await markInvoiceOverdue(tenantId);
+  const period = filters?.billingPeriod;
+  const month = period ? dueMonthBounds(period) : null;
   const rows = await prisma.membershipInvoice.findMany({
     where: {
       tenantId,
       ...(filters?.associateId ? { associateId: filters.associateId } : {}),
       ...(filters?.status ? { status: filters.status } : {}),
-      ...(filters?.billingPeriod ? { billingPeriod: filters.billingPeriod } : {}),
       ...(filters?.membershipId ? { membershipId: filters.membershipId } : {}),
+      ...(period
+        ? month
+          ? { OR: [{ billingPeriod: period }, { dueDate: { gte: month.gte, lt: month.lt } }] }
+          : { billingPeriod: period }
+        : {}),
     },
-    orderBy: [{ billingPeriod: 'desc' }, { dueDate: 'desc' }],
+    orderBy: [{ dueDate: 'desc' }, { billingPeriod: 'desc' }],
   });
   return rows.map(toRecord);
 }
@@ -265,19 +285,27 @@ export async function markInvoicePaidManual(input: {
   return toRecord(row);
 }
 
-/** Baixa automática via webhook Asaas (Fase C). */
+/** Dia do vencimento ainda conta como em aberto. Vencida é a partir do dia seguinte. */
+export function isPastDue(dueDate: string): boolean {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  return dueDate.slice(0, 10) < today;
+}
+
+/** Baixa automática via webhook Asaas / consulta Sicoob. */
 export async function markInvoicePaidFromWebhook(input: {
   tenantId: string;
   invoiceId: string;
   paidAt: string;
   externalPaymentId?: string;
   eventId?: string;
+  source?: 'webhook' | 'sicoob-boleto';
 }): Promise<MembershipInvoiceRecord> {
   const invoice = await getInvoiceById(input.tenantId, input.invoiceId);
   if (!invoice) throw new Error('Fatura não encontrada.');
   if (invoice.status === 'paid') return invoice;
 
   const paidAt = input.paidAt.slice(0, 10);
+  const source = input.source ?? 'webhook';
   const row = await prisma.membershipInvoice.update({
     where: { id: invoice.id },
     data: { status: 'paid', paidAt: parseDateOnly(paidAt) },
@@ -288,9 +316,9 @@ export async function markInvoicePaidFromWebhook(input: {
     action: 'billing.invoice.mark_paid',
     entityType: 'membershipInvoice',
     entityId: invoice.id,
-    userId: 'asaas-webhook',
+    userId: source === 'sicoob-boleto' ? 'sicoob-boleto' : 'asaas-webhook',
     metadata: {
-      source: 'webhook',
+      source,
       paidAt,
       externalPaymentId: input.externalPaymentId ?? '',
       eventId: input.eventId ?? '',
@@ -351,4 +379,30 @@ export async function markInvoicePaidFromReconciliation(input: {
   });
 
   return toRecord(row);
+}
+
+let overdueTickRunning = false;
+
+export function startOverdueWorker(intervalMs = 15 * 60 * 1000): void {
+  const tick = () => {
+    if (overdueTickRunning) return;
+    overdueTickRunning = true;
+    prisma.membershipInvoice
+      .updateMany({
+        where: {
+          status: 'open',
+          dueDate: { lt: parseDateOnly(new Date().toISOString().slice(0, 10)) },
+        },
+        data: { status: 'overdue' },
+      })
+      .then((r) => {
+        if (r.count > 0) console.log(`[billing] ${r.count} fatura(s) marcada(s) como vencida(s).`);
+      })
+      .catch((err) => console.error('[billing] vencimento', err instanceof Error ? err.message : err))
+      .finally(() => {
+        overdueTickRunning = false;
+      });
+  };
+  setInterval(tick, intervalMs);
+  setTimeout(tick, 5_000);
 }

@@ -79,6 +79,27 @@ export async function listInvoicesForAdmin(filters?: {
   return body.invoices ?? [];
 }
 
+export async function verifyInvoicePaymentViaAdminApi(invoiceId: string): Promise<{ paid: boolean; message: string }> {
+  const res = await adminFetch(`/api/admin/billing/invoices/${encodeURIComponent(invoiceId)}/verify-payment`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  const body = (await res.json().catch(() => ({}))) as { paid?: boolean; message?: string; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao verificar pagamento (${res.status}).`);
+  return { paid: body.paid === true, message: body.message ?? 'Consulta concluída.' };
+}
+
+export async function cancelInvoiceViaAdminApi(invoiceId: string): Promise<MembershipInvoice> {
+  const res = await adminFetch(`/api/admin/billing/invoices/${encodeURIComponent(invoiceId)}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  const body = (await res.json().catch(() => ({}))) as { invoice?: MembershipInvoice; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao cancelar fatura (${res.status}).`);
+  if (!body.invoice) throw new Error('Resposta inválida do servidor.');
+  return body.invoice;
+}
+
 export async function markInvoicePaidViaAdminApi(
   invoiceId: string,
   input?: { paidAt?: string; reason?: string },
@@ -91,64 +112,6 @@ export async function markInvoicePaidViaAdminApi(
   if (!res.ok) throw new Error(body.error ?? `Erro ao quitar fatura (${res.status}).`);
   if (!body.invoice) throw new Error('Resposta inválida do servidor.');
   return body.invoice;
-}
-
-export type PreviewBucket = 'not_invoiced' | 'open' | 'overdue' | 'paid' | 'other';
-
-export type BillingPreviewResult = {
-  billingPeriod: string;
-  counts: Record<PreviewBucket, number>;
-  totalsCents: Record<PreviewBucket, number>;
-  rows: Array<{
-    membershipId: string;
-    associateId: string;
-    associateName?: string;
-    amountCents: number;
-    bucket: PreviewBucket;
-    invoiceId?: string;
-    invoiceStatus?: string;
-  }>;
-};
-
-export async function fetchBillingPreview(billingPeriod?: string): Promise<BillingPreviewResult> {
-  const params = new URLSearchParams();
-  if (billingPeriod?.trim()) params.set('billingPeriod', billingPeriod.trim());
-  const qs = params.toString();
-  const res = await adminFetch(`/api/admin/billing/preview${qs ? `?${qs}` : ''}`);
-  const body = (await res.json().catch(() => ({}))) as {
-    preview?: BillingPreviewResult;
-    error?: string;
-  };
-  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar prévia (${res.status}).`);
-  if (!body.preview) throw new Error('Resposta inválida do servidor (prévia).');
-  return body.preview;
-}
-
-export type AgingRow = {
-  associateId: string;
-  associateName: string;
-  invoiceCount: number;
-  totalCents: number;
-  oldestDueDate: string;
-  maxDaysOverdue: number;
-};
-
-export type AgingResult = {
-  asOf: string;
-  rows: AgingRow[];
-  totalCents: number;
-  associateCount: number;
-};
-
-export async function fetchBillingAging(asOf?: string): Promise<AgingResult> {
-  const params = new URLSearchParams();
-  if (asOf?.trim()) params.set('asOf', asOf.trim());
-  const qs = params.toString();
-  const res = await adminFetch(`/api/admin/billing/aging${qs ? `?${qs}` : ''}`);
-  const body = (await res.json().catch(() => ({}))) as { aging?: AgingResult; error?: string };
-  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar inadimplência (${res.status}).`);
-  if (!body.aging) throw new Error('Resposta inválida do servidor (aging).');
-  return body.aging;
 }
 
 export async function generateInvoicesViaAdminApi(billingPeriod?: string): Promise<{
@@ -299,6 +262,130 @@ export async function getInvoiceCollectionsTimeline(
   };
   if (!res.ok) throw new Error(body.error ?? `Erro ao carregar régua (${res.status}).`);
   return body.timeline ?? [];
+}
+
+export type BoletoNotifyScope = 'overdue' | 'upcoming' | 'both';
+
+export async function getAssociateCobrancasLink(associateId: string): Promise<string> {
+  const res = await adminFetch(`/api/admin/billing/associates/${encodeURIComponent(associateId)}/cobrancas-link`);
+  const body = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+  if (!res.ok || !body.url) throw new Error(body.error ?? `Erro ao abrir cobranças (${res.status}).`);
+  return body.url;
+}
+
+export async function fetchInvoiceBoletoPdf(invoiceId: string): Promise<{ pdf: string; nossoNumero: string }> {
+  const res = await adminFetch(`/api/admin/billing/invoices/${encodeURIComponent(invoiceId)}/boleto-pdf`);
+  const body = (await res.json().catch(() => ({}))) as { pdf?: string; nossoNumero?: string; error?: string };
+  if (!res.ok || !body.pdf) throw new Error(body.error ?? `Erro ao abrir o boleto (${res.status}).`);
+  return { pdf: body.pdf, nossoNumero: body.nossoNumero ?? 'boleto' };
+}
+
+export async function sendInvoiceWhatsAppViaAdminApi(invoiceId: string): Promise<void> {
+  const res = await adminFetch(`/api/admin/billing/invoices/${encodeURIComponent(invoiceId)}/send-whatsapp`, {
+    method: 'POST',
+  });
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao enviar WhatsApp (${res.status}).`);
+}
+
+export async function sendOverdueEmailsViaAdminApi(input: {
+  scope: BoletoNotifyScope;
+  upcomingDays?: number;
+}): Promise<{ sent: number; skipped: number; failed: number; errors: string[] }> {
+  const res = await adminFetch('/api/admin/billing/invoices/notify-email', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    sent?: number;
+    skipped?: number;
+    failed?: number;
+    errors?: string[];
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao enviar e-mails (${res.status}).`);
+  return {
+    sent: body.sent ?? 0,
+    skipped: body.skipped ?? 0,
+    failed: body.failed ?? 0,
+    errors: body.errors ?? [],
+  };
+}
+
+export async function enqueueInvoiceWhatsAppViaAdminApi(input: {
+  scope: BoletoNotifyScope;
+  upcomingDays?: number;
+}): Promise<{ broadcastId: string; queued: number; skipped: number }> {
+  const res = await adminFetch('/api/admin/billing/invoices/notify-whatsapp', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    broadcastId?: string;
+    queued?: number;
+    skipped?: number;
+    error?: string;
+  };
+  if (!res.ok || !body.broadcastId) throw new Error(body.error ?? `Erro ao criar a fila (${res.status}).`);
+  return { broadcastId: body.broadcastId, queued: body.queued ?? 0, skipped: body.skipped ?? 0 };
+}
+
+export type PreviewBucket = 'not_invoiced' | 'open' | 'overdue' | 'paid' | 'other';
+
+export type BillingPreviewResult = {
+  billingPeriod: string;
+  counts: Record<PreviewBucket, number>;
+  totalsCents: Record<PreviewBucket, number>;
+  rows: Array<{
+    membershipId: string;
+    associateId: string;
+    associateName?: string;
+    amountCents: number;
+    bucket: PreviewBucket;
+    invoiceId?: string;
+    invoiceStatus?: string;
+  }>;
+};
+
+export async function fetchBillingPreview(billingPeriod?: string): Promise<BillingPreviewResult> {
+  const params = new URLSearchParams();
+  if (billingPeriod?.trim()) params.set('billingPeriod', billingPeriod.trim());
+  const qs = params.toString();
+  const res = await adminFetch(`/api/admin/billing/preview${qs ? `?${qs}` : ''}`);
+  const body = (await res.json().catch(() => ({}))) as {
+    preview?: BillingPreviewResult;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar prévia (${res.status}).`);
+  if (!body.preview) throw new Error('Resposta inválida do servidor (prévia).');
+  return body.preview;
+}
+
+export type AgingRow = {
+  associateId: string;
+  associateName: string;
+  invoiceCount: number;
+  totalCents: number;
+  oldestDueDate: string;
+  maxDaysOverdue: number;
+};
+
+export type AgingResult = {
+  asOf: string;
+  rows: AgingRow[];
+  totalCents: number;
+  associateCount: number;
+};
+
+export async function fetchBillingAging(asOf?: string): Promise<AgingResult> {
+  const params = new URLSearchParams();
+  if (asOf?.trim()) params.set('asOf', asOf.trim());
+  const qs = params.toString();
+  const res = await adminFetch(`/api/admin/billing/aging${qs ? `?${qs}` : ''}`);
+  const body = (await res.json().catch(() => ({}))) as { aging?: AgingResult; error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar inadimplência (${res.status}).`);
+  if (!body.aging) throw new Error('Resposta inválida do servidor (aging).');
+  return body.aging;
 }
 
 /** @deprecated Importe de `@/lib/finance-admin-api` */

@@ -2,10 +2,8 @@
  * Tipos da integração Sicoob.
  *
  * Pix segue o padrão nacional Bacen (alta confiança — documentação pública e estável).
- * Cobrança Bancária V3 (boleto) é específica do Sicoob; os campos abaixo vêm de
- * fontes de terceiros (fóruns de ERP/fiscal), não da documentação oficial, porque o
- * portal do Sicoob é uma SPA que não expõe conteúdo a ferramentas de fetch automatizado.
- * VALIDAR contra o sandbox real antes de habilitar em produção.
+ * Cobrança Bancária V3 (boleto) é específica do Sicoob; campos alinhados ao Converge /
+ * collection Postman oficial. VALIDAR contra o sandbox real antes de habilitar em produção.
  */
 
 export type SicoobEnvironment = 'sandbox' | 'production';
@@ -55,7 +53,7 @@ export type PixWebhookPayload = {
   pix: PixWebhookEntry[];
 };
 
-// --- Cobrança Bancária V3 (boleto) — melhor esforço, validar contra sandbox ----
+// --- Cobrança Bancária V3 (boleto) — alinhado ao Converge / Postman Sicoob ----
 
 export type BoletoSituacao = 'EmAberto' | 'Baixado' | 'Liquidado' | 'Protestado';
 
@@ -71,6 +69,22 @@ export type CreateBoletoInput = {
   identificacaoBoletoEmpresa?: string;
   valor: number;
   dataVencimento: string; // YYYY-MM-DD
+  /** Parcela do título. Boleto avulso usa 1. */
+  numeroParcela: number;
+  /** 1 = banco emite, 2 = cliente emite. */
+  identificacaoEmissaoBoleto: 1 | 2;
+  /** 1 = banco distribui, 2 = cliente distribui. */
+  identificacaoDistribuicaoBoleto: 1 | 2;
+  /** 0 = sem desconto. */
+  tipoDesconto: 0 | 1 | 2 | 3 | 4 | 5 | 6;
+  /** 0 = isento, 1 = valor fixo, 2 = percentual. */
+  tipoMulta: 0 | 1 | 2;
+  /** 1 = valor por dia, 2 = taxa mensal, 3 = isento. */
+  tipoJurosMora: 1 | 2 | 3;
+  /** 2 = negativar dias úteis, 3 = não negativar. */
+  codigoNegativacao: 2 | 3;
+  /** 1 = protestar dias corridos, 2 = dias úteis, 3 = não protestar. */
+  codigoProtesto: 1 | 2 | 3;
   pagador: {
     numeroCpfCnpj: string;
     nome: string;
@@ -83,15 +97,39 @@ export type CreateBoletoInput = {
   };
   mensagensInstrucao?: string[];
   gerarPdf?: boolean;
-  /** Ativa boleto híbrido (QR Pix embutido) — não implementado nesta rodada. */
-  codigoCadastrarPIX?: boolean;
+  /**
+   * Ativa boleto híbrido (QR Pix embutido).
+   * 0 = Padrão · 1 = Com Pix · 2 = Sem Pix.
+   */
+  codigoCadastrarPIX?: 0 | 1 | 2;
 };
 
-/** @todo Validar nomes de campo contra o sandbox real do Sicoob antes de produção. */
+/**
+ * Resposta bruta envelopada `{ resultado }` da API Sicoob.
+ */
+export type SicoobBoletoResultado = {
+  numeroCliente: number;
+  codigoModalidade: number;
+  numeroContaCorrente: number;
+  nossoNumero: number;
+  seuNumero: string;
+  codigoBarras?: string;
+  linhaDigitavel?: string;
+  valor: number;
+  dataVencimento: string;
+  situacaoBoleto?: BoletoSituacao;
+  pdfBoleto?: string;
+  qrCode?: string;
+};
+
+export type SicoobBoletoApiResponse = {
+  resultado: SicoobBoletoResultado;
+};
+
 export type BoletoResponse = {
   nossoNumero: number;
   seuNumero: string;
-  situacao: BoletoSituacao;
+  situacao?: BoletoSituacao;
   codigoBarras?: string;
   linhaDigitavel?: string;
   qrCodePix?: string;
@@ -99,7 +137,7 @@ export type BoletoResponse = {
 };
 
 export type SicoobWebhookEvent = {
-  id: string; // derivado do payload (ver buildSicoobEventId) — Sicoob não expõe id de evento estável documentado
+  id: string; // derivado do payload (ver buildSicoobEventId)
   tenantId: string;
   invoiceId: string;
   paymentId?: string;

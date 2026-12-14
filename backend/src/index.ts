@@ -27,8 +27,12 @@ import adminFinance from './routes/admin-finance.js';
 import adminIntegrations from './routes/admin-integrations.js';
 import platformTenants from './routes/platform-tenants.js';
 import publicBilling from './routes/public-billing.js';
+import whatsappBroadcasts from './routes/whatsapp-broadcasts.js';
 import { getCertificateEmailEffectiveConfig } from './lib/certificate-email/effective-config.js';
 import { getComunicaChatEffectiveConfig } from './lib/comunicachat/effective-config.js';
+import { startBroadcastWorker } from './modules/whatsapp-broadcasts/worker.js';
+import { startSicoobSettlementWorker } from './lib/sicoob/boleto-settlement.js';
+import { startOverdueWorker } from './modules/billing/invoice-repository.js';
 
 
 const app = express();
@@ -66,6 +70,7 @@ app.use('/api/admin/associates', adminAssociates);
 app.use('/api/admin/billing', adminBilling);
 app.use('/api/admin/finance', adminFinance);
 app.use('/api/admin/integrations', adminIntegrations);
+app.use('/api/whatsapp-broadcasts', whatsappBroadcasts);
 app.use('/api/platform', platformTenants);
 // Montado em /api/events para não interceptar /api/asaas/* com authMiddleware global
 app.use('/api/events', certificates);
@@ -77,6 +82,9 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
 
 app.listen(PORT, async () => {
   console.log(`API CDL Paulo Afonso rodando em http://localhost:${PORT}`);
+  startBroadcastWorker();
+  startSicoobSettlementWorker();
+  startOverdueWorker();
   try {
     const certEmail = await getCertificateEmailEffectiveConfig();
     const status = certEmail.providerReady

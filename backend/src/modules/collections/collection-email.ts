@@ -76,6 +76,40 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+export async function sendHtmlEmail(input: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<CollectionEmailResult> {
+  const cfg = await getCertificateEmailEffectiveConfig();
+  if (!cfg.enabled) {
+    return { ok: false, code: 'DISABLED', message: 'Envio de e-mail desativado para esta entidade.' };
+  }
+  if (!cfg.providerReady) {
+    return { ok: false, code: 'NOT_CONFIGURED', message: 'Resend não configurado.' };
+  }
+
+  const to = input.to.trim();
+  if (!to.includes('@')) {
+    return { ok: false, code: 'INVALID_EMAIL', message: 'E-mail do associado inválido.' };
+  }
+
+  const resend = getClient(cfg.apiKey);
+  const { data, error } = await resend.emails.send({
+    from: cfg.fromAddress,
+    to,
+    subject: input.subject,
+    html: input.html,
+  });
+
+  if (error) {
+    console.error('[collections-email] Resend:', error.message);
+    return { ok: false, code: 'SEND_FAILED', message: error.message || 'Falha ao enviar e-mail.' };
+  }
+
+  return { ok: true, providerRef: data?.id };
+}
+
 export async function sendCollectionEmail(input: CollectionEmailInput): Promise<CollectionEmailResult> {
   const cfg = await getCertificateEmailEffectiveConfig();
   if (!cfg.enabled) {
