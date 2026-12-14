@@ -1,6 +1,12 @@
 import type { Config } from 'tailwindcss';
 import typography from '@tailwindcss/typography';
 
+const SHADES = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const;
+/** Escala de cor ligada a CSS vars (padrão em globals.css; o admin sobrescreve em .admin-theme). */
+const varScale = (name: string) =>
+  Object.fromEntries(SHADES.map((s) => [s, `rgb(var(--tk-${name}-${s}) / <alpha-value>)`]));
+const tk = (name: string) => `rgb(var(--tk-${name}) / <alpha-value>)`;
+
 const config: Config = {
   content: [
     './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
@@ -11,12 +17,25 @@ const config: Config = {
     extend: {
       colors: {
         cdl: {
-          blue: '#1E3A8A',
-          'blue-dark': '#172554',
-          'blue-light': '#3B82F6',
-          gray: '#F8FAFC',
-          'gray-text': '#64748B',
+          blue: tk('cdl-blue'),
+          'blue-dark': tk('cdl-blue-dark'),
+          'blue-light': tk('cdl-blue-light'),
+          gray: tk('cdl-gray'),
+          'gray-text': tk('cdl-gray-text'),
         },
+        gray: varScale('gray'),
+        neutral: varScale('neutral'),
+        slate: varScale('slate'),
+        emerald: varScale('emerald'),
+        green: varScale('green'),
+        blue: varScale('blue'),
+        indigo: varScale('indigo'),
+        sky: varScale('sky'),
+        /* Paleta do painel admin */
+        cobalto: { DEFAULT: '#1D3FD6', dark: '#1833B0', soft: '#EEF2FE' },
+        menta: { DEFAULT: '#2ED1A2', dark: '#178A6B', soft: '#E9FBF5' },
+        noite: '#0B1220',
+        gelo: '#F2F4FB',
       },
       fontFamily: {
         sans: ['var(--font-geist-sans)', 'system-ui', 'sans-serif'],

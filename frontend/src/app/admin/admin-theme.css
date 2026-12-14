@@ -1,0 +1,235 @@
+/*
+ * Tema visual do painel admin (Converge).
+ * Paleta: Cobalto #1D3FD6 (primária) · Menta #2ED1A2 (positivo) · Noite #0B1220 (texto/superfícies escuras) · Gelo #F2F4FB (fundo).
+ * 1) Tokens: as escalas gray/neutral/slate → tons frios derivados de Noite; emerald/green → Menta; blue/indigo/sky e cdl-blue → Cobalto.
+ * 2) Normalização dos componentes já existentes (inputs, botões, cards, tabelas, modais, pills) dentro de .admin-theme.
+ * 3) Classes reutilizáveis .adm-* para telas novas.
+ */
+.admin-theme {
+  --tk-cdl-blue: 29 63 214;
+  --tk-cdl-blue-dark: 24 51 176;
+  --tk-cdl-blue-light: 92 120 238;
+  --tk-cdl-gray: 242 244 251;
+  --tk-cdl-gray-text: 107 116 137;
+  --tk-gray-50: 247 248 252;
+  --tk-gray-100: 238 241 248;
+  --tk-gray-200: 226 230 240;
+  --tk-gray-300: 203 210 225;
+  --tk-gray-400: 152 161 182;
+  --tk-gray-500: 107 116 137;
+  --tk-gray-600: 79 88 108;
+  --tk-gray-700: 58 66 85;
+  --tk-gray-800: 35 43 61;
+  --tk-gray-900: 20 27 44;
+  --tk-gray-950: 11 18 32;
+  --tk-neutral-50: 247 248 252;
+  --tk-neutral-100: 238 241 248;
+  --tk-neutral-200: 226 230 240;
+  --tk-neutral-300: 203 210 225;
+  --tk-neutral-400: 152 161 182;
+  --tk-neutral-500: 107 116 137;
+  --tk-neutral-600: 79 88 108;
+  --tk-neutral-700: 58 66 85;
+  --tk-neutral-800: 35 43 61;
+  --tk-neutral-900: 20 27 44;
+  --tk-neutral-950: 11 18 32;
+  --tk-slate-50: 247 248 252;
+  --tk-slate-100: 238 241 248;
+  --tk-slate-200: 226 230 240;
+  --tk-slate-300: 203 210 225;
+  --tk-slate-400: 152 161 182;
+  --tk-slate-500: 107 116 137;
+  --tk-slate-600: 79 88 108;
+  --tk-slate-700: 58 66 85;
+  --tk-slate-800: 35 43 61;
+  --tk-slate-900: 20 27 44;
+  --tk-slate-950: 11 18 32;
+  --tk-emerald-50: 233 251 245;
+  --tk-emerald-100: 207 246 234;
+  --tk-emerald-200: 162 237 214;
+  --tk-emerald-300: 110 226 191;
+  --tk-emerald-400: 69 216 174;
+  --tk-emerald-500: 46 209 162;
+  --tk-emerald-600: 31 174 134;
+  --tk-emerald-700: 23 138 107;
+  --tk-emerald-800: 19 108 85;
+  --tk-emerald-900: 15 87 69;
+  --tk-emerald-950: 7 51 40;
+  --tk-green-50: 233 251 245;
+  --tk-green-100: 207 246 234;
+  --tk-green-200: 162 237 214;
+  --tk-green-300: 110 226 191;
+  --tk-green-400: 69 216 174;
+  --tk-green-500: 46 209 162;
+  --tk-green-600: 31 174 134;
+  --tk-green-700: 23 138 107;
+  --tk-green-800: 19 108 85;
+  --tk-green-900: 15 87 69;
+  --tk-green-950: 7 51 40;
+  --tk-blue-50: 238 242 254;
+  --tk-blue-100: 220 227 253;
+  --tk-blue-200: 188 202 251;
+  --tk-blue-300: 143 164 246;
+  --tk-blue-400: 92 120 238;
+  --tk-blue-500: 53 85 228;
+  --tk-blue-600: 29 63 214;
+  --tk-blue-700: 24 51 176;
+  --tk-blue-800: 23 44 140;
+  --tk-blue-900: 22 39 111;
+  --tk-blue-950: 15 26 71;
+  --tk-indigo-50: 238 242 254;
+  --tk-indigo-100: 220 227 253;
+  --tk-indigo-200: 188 202 251;
+  --tk-indigo-300: 143 164 246;
+  --tk-indigo-400: 92 120 238;
+  --tk-indigo-500: 53 85 228;
+  --tk-indigo-600: 29 63 214;
+  --tk-indigo-700: 24 51 176;
+  --tk-indigo-800: 23 44 140;
+  --tk-indigo-900: 22 39 111;
+  --tk-indigo-950: 15 26 71;
+  --tk-sky-50: 238 242 254;
+  --tk-sky-100: 220 227 253;
+  --tk-sky-200: 188 202 251;
+  --tk-sky-300: 143 164 246;
+  --tk-sky-400: 92 120 238;
+  --tk-sky-500: 53 85 228;
+  --tk-sky-600: 29 63 214;
+  --tk-sky-700: 24 51 176;
+  --tk-sky-800: 23 44 140;
+  --tk-sky-900: 22 39 111;
+  --tk-sky-950: 15 26 71;
+}
+
+.admin-theme {
+  --adm-radius-card: 20px;
+  --adm-radius-ctl: 12px;
+  --adm-shadow-card: 0 1px 2px rgb(11 18 32 / 0.04), 0 10px 30px -18px rgb(11 18 32 / 0.18);
+  --adm-ring: 0 0 0 3px rgb(29 63 214 / 0.16);
+  color: #0B1220;
+  background-color: #F2F4FB;
+  min-height: 100vh;
+  font-feature-settings: 'ss01', 'cv11';
+}
+
+/* ---------- Tipografia / cabeçalhos de página ---------- */
+.admin-theme h1 { letter-spacing: -0.025em; font-weight: 600; color: #0B1220; }
+.admin-theme h2, .admin-theme h3 { letter-spacing: -0.015em; color: #0B1220; }
+.admin-theme .admin-page > div > h1:first-child,
+.admin-theme .admin-page h1.text-2xl,
+.admin-theme .admin-page h1.text-3xl { font-size: clamp(1.6rem, 1.2rem + 1.2vw, 2.35rem); line-height: 1.1; }
+.admin-theme a.text-cdl-blue:hover, .admin-theme button.text-cdl-blue:hover { color: #1833B0; }
+
+/* ---------- Campos ---------- */
+.admin-theme :is(input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='range']):not([type='color']), select, textarea) {
+  border-radius: var(--adm-radius-ctl);
+  transition: border-color .15s, box-shadow .15s, background-color .15s;
+}
+.admin-theme :is(input, select, textarea)[class*='border']:not([class*='border-red']):not([type='checkbox']):not([type='radio']) { border-color: rgb(var(--tk-gray-200)); }
+.admin-theme :is(input, select, textarea)[class*='border']:not([class*='border-red']):not([type='checkbox']):not([type='radio']):hover { border-color: rgb(var(--tk-gray-300)); }
+.admin-theme :is(input, select, textarea):not([type='checkbox']):not([type='radio']):focus {
+  outline: none; border-color: #1D3FD6; box-shadow: var(--adm-ring);
+}
+.admin-theme :is(input, select, textarea)::placeholder { color: rgb(var(--tk-gray-400)); }
+.admin-theme input:disabled, .admin-theme select:disabled, .admin-theme textarea:disabled { background-color: #F2F4FB; }
+.admin-theme input[type='checkbox'], .admin-theme input[type='radio'] { accent-color: #1D3FD6; }
+.admin-theme input[type='checkbox'] { border-radius: 5px; }
+.admin-theme label { color: rgb(var(--tk-gray-700)); }
+
+/* ---------- Botões (pílula, como na referência) ---------- */
+.admin-theme :is(button, a, input[type='submit'])[class*='bg-cdl-blue']:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl),
+.admin-theme :is(button, a)[class*='bg-red-6']:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl),
+.admin-theme :is(button, a)[class*='bg-emerald-6']:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl),
+.admin-theme :is(button, a)[class*='bg-green-6']:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl),
+.admin-theme :is(button, a)[class*='border']:is(.rounded, .rounded-md, .rounded-lg):is([class*='px-3'], [class*='px-4'], [class*='px-5'], [class*='px-6']):is([class*='py-1'], [class*='py-2']) {
+  border-radius: 9999px;
+}
+.admin-theme :is(button, a)[class*='bg-cdl-blue'] { box-shadow: 0 1px 0 rgb(255 255 255 / .12) inset, 0 6px 16px -8px rgb(29 63 214 / .55); }
+.admin-theme :is(button, a):focus-visible { outline: none; box-shadow: var(--adm-ring); }
+.admin-theme button:disabled { cursor: not-allowed; }
+.admin-theme .btn-primary { border-radius: 9999px; }
+.admin-theme .btn-secondary { border-radius: 9999px; border-width: 1px; }
+
+/* ---------- Cards / painéis ---------- */
+.admin-theme .admin-page :is(div, section, form, article).bg-white:is(.rounded-lg, .rounded-xl, .rounded-2xl, .rounded-md) {
+  border-radius: var(--adm-radius-card);
+}
+.admin-theme .admin-page :is(div, section, form, article).bg-white:is(.shadow, .shadow-sm, .shadow-md, .shadow-lg) {
+  box-shadow: var(--adm-shadow-card);
+}
+.admin-theme .admin-page :is(div, section, form, article).bg-white[class*='border']:not([class*='border-red']):not([class*='border-amber']):not([class*='border-cdl']) {
+  border-color: rgb(11 18 32 / 0.06);
+}
+.admin-theme .admin-page :is(div, section).bg-gray-50:is(.rounded-lg, .rounded-xl) { border-radius: 16px; }
+
+/* ---------- Tabelas ---------- */
+.admin-theme table { border-collapse: separate; border-spacing: 0; }
+.admin-theme thead, .admin-theme thead tr { background-color: transparent; }
+.admin-theme thead th {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 10.5px; font-weight: 500; letter-spacing: 0.09em; text-transform: uppercase;
+  color: rgb(var(--tk-gray-500));
+  border-bottom: 1px solid rgb(11 18 32 / 0.07);
+  background-color: transparent;
+}
+.admin-theme tbody td { border-bottom: 1px solid rgb(11 18 32 / 0.05); }
+.admin-theme tbody tr:last-child td { border-bottom: 0; }
+.admin-theme tbody tr { transition: background-color .12s; }
+.admin-theme tbody tr:hover { background-color: rgb(242 244 251 / 0.7); }
+.admin-theme .divide-y > :not([hidden]) ~ :not([hidden]) { border-color: rgb(11 18 32 / 0.06); }
+
+/* ---------- Modais ---------- */
+.admin-theme .fixed.inset-0:is([class*='bg-black'], [class*='bg-gray-900'], [class*='bg-slate-900']) {
+  background-color: rgb(11 18 32 / 0.45);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.admin-theme .fixed.inset-0 > .bg-white:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl),
+.admin-theme .fixed.inset-0 > div > .bg-white:is(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl) {
+  border-radius: 24px;
+  box-shadow: 0 30px 80px -30px rgb(11 18 32 / 0.45);
+}
+
+/* ---------- Abas (border-b-2) ---------- */
+.admin-theme :is(button, a).border-b-2 { letter-spacing: -0.005em; }
+.admin-theme :is(button, a).border-b-2.border-cdl-blue { color: #1D3FD6; }
+
+/* ---------- Badges / pills ---------- */
+.admin-theme span.rounded-full:is([class*='bg-emerald-1'], [class*='bg-green-1'], [class*='bg-emerald-5'], [class*='bg-green-5']) { color: rgb(var(--tk-emerald-800)); }
+.admin-theme span.rounded:is([class*='px-1'], [class*='px-2']):is([class*='text-xs'], [class*='text-[1']) { border-radius: 9999px; }
+
+/* =================== Classes reutilizáveis =================== */
+.adm-card { background: #fff; border-radius: var(--adm-radius-card, 20px); box-shadow: var(--adm-shadow-card); border: 1px solid rgb(11 18 32 / 0.05); }
+.adm-label { font-family: var(--font-geist-mono), ui-monospace, monospace; font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: rgb(var(--tk-gray-500)); }
+.adm-btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border-radius: 9999px; padding: .55rem 1.1rem; font-size: 13px; font-weight: 500; transition: background-color .15s, color .15s, box-shadow .15s; }
+.adm-btn-primary { background: #1D3FD6; color: #fff; }
+.adm-btn-primary:hover { background: #1833B0; }
+.adm-btn-dark { background: #0B1220; color: #fff; }
+.adm-btn-dark:hover { background: #232B3D; }
+.adm-btn-ghost { background: #fff; color: #0B1220; border: 1px solid rgb(11 18 32 / 0.1); }
+.adm-btn-ghost:hover { background: #F2F4FB; }
+.adm-pill { display: inline-flex; align-items: center; gap: .35rem; border-radius: 9999px; padding: .15rem .6rem; font-family: var(--font-geist-mono), ui-monospace, monospace; font-size: 11px; }
+.adm-pill-ok { background: #E9FBF5; color: #136C55; }
+.adm-pill-info { background: #EEF2FE; color: #1833B0; }
+.adm-pill-err { background: #FEF2F2; color: #B91C1C; }
+.adm-pill-muted { background: #F2F4FB; color: #4F586C; }
+.adm-dot-live { width: 6px; height: 6px; border-radius: 9999px; background: #2ED1A2; box-shadow: 0 0 0 3px rgb(46 209 162 / .2); }
+
+/* Cards de KPI com gradiente suave (ex.: livro-caixa) → card branco plano, como na referência */
+.admin-theme .admin-page .bg-gradient-to-br:is([class*='from-emerald-50'], [class*='from-red-50'], [class*='from-blue-50'], [class*='from-purple-50'], [class*='from-gray-50']) {
+  background-image: none; background-color: #fff;
+  border-radius: var(--adm-radius-card); box-shadow: var(--adm-shadow-card);
+  border: 1px solid rgb(11 18 32 / 0.05);
+}
+/* Fundo de página legado */
+.admin-theme .bg-cdl-gray { background-color: #F2F4FB; }
+
+/* FullCalendar (auditório/agendamentos) */
+.admin-theme .fc {
+  --fc-button-bg-color: #1D3FD6; --fc-button-border-color: #1D3FD6;
+  --fc-button-hover-bg-color: #1833B0; --fc-button-hover-border-color: #1833B0;
+  --fc-button-active-bg-color: #0B1220; --fc-button-active-border-color: #0B1220;
+  --fc-event-bg-color: #1D3FD6; --fc-event-border-color: #1D3FD6;
+  --fc-today-bg-color: rgb(46 209 162 / 0.10); --fc-border-color: rgb(11 18 32 / 0.07);
+}
+.admin-theme .fc .fc-button { border-radius: 9999px; font-size: 13px; }

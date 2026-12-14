@@ -5,17 +5,85 @@ import Link from 'next/link';
 import { apiGet } from '@/lib/api';
 import { listAssociadosForAdmin } from '@/lib/associates-admin-api';
 import {
-  listNews,
+  getNewsDashboardStats,
   listCarouselSlides,
   listAgendamentos,
   listCampaigns,
   listBeneficiosParceiros,
+  listNews,
+  listTopNewsByViews,
   type Agendamento,
   type Associado,
   type Campaign,
+  type NewsItemFirestore,
 } from '@/lib/firestore';
+import { decodeEventDateTime } from '@/lib/event-datetime';
+import { parseInscriptionWebCountField } from '@/lib/inscription-limit';
+
+/** Converte Timestamp/Date/ISO/{seconds} em ms (0 se inválido). */
+function toMillis(v: unknown): number {
+  if (!v) return 0;
+  if (typeof v === 'string') return Date.parse(v) || 0;
+  if (v instanceof Date) return v.getTime();
+  if (typeof v === 'object') {
+    const o = v as { toMillis?: () => number; seconds?: number };
+    if (typeof o.toMillis === 'function') return o.toMillis();
+    if (typeof o.seconds === 'number') return o.seconds * 1000;
+  }
+  return 0;
+}
+
+type DashExtras = {
+  carouselAtivos: number;
+  carouselTotal: number;
+  mensagensNaoLidas: number;
+  noticiasRecentes: NewsItemFirestore[];
+  noticiasMaisVistas: { id: string; title: string; viewCount?: number; published: boolean }[];
+  eventos: Campaign[];
+  associadosRecentes: Associado[];
+};
 import { getEffectiveRegistration, isEventInscriptionOpen } from '@/lib/event-registration-fields';
 import { formatEventDateForDisplay } from '@/lib/event-datetime';
+
+const EMPTY_EXTRAS: DashExtras = {
+  carouselAtivos: 0,
+  carouselTotal: 0,
+  mensagensNaoLidas: 0,
+  noticiasRecentes: [],
+  noticiasMaisVistas: [],
+  eventos: [],
+  associadosRecentes: [],
+};
+
+const MONO_CLS = '[font-family:var(--font-geist-mono),ui-monospace,monospace]';
+
+/** Barras horizontais simples (valores reais; largura relativa ao maior). */
+function BarList({ items, tone }: { items: { key: string; label: string; value: number; href: string }[]; tone: 'cobalto' | 'menta' }) {
+  const max = Math.max(1, ...items.map((i) => i.value));
+  return (
+    <ul className="space-y-2.5">
+      {items.map((i, idx) => (
+        <li key={i.key}>
+          <Link href={i.href} className="group block">
+            <div className="flex items-baseline justify-between gap-3 text-[13px]">
+              <span className="min-w-0 truncate text-neutral-700 group-hover:text-cobalto">
+                <span className={`${MONO_CLS} mr-2 text-[11px] text-neutral-400`}>{String(idx + 1).padStart(2, '0')}</span>
+                {i.label}
+              </span>
+              <span className={`${MONO_CLS} shrink-0 text-neutral-950`}>{i.value.toLocaleString('pt-BR')}</span>
+            </div>
+            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-gelo">
+              <div
+                className={`h-full rounded-full ${tone === 'cobalto' ? 'bg-cobalto' : 'bg-menta'}`}
+                style={{ width: `${Math.max(4, Math.round((i.value / max) * 100))}%` }}
+              />
+            </div>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export default function AdminDashboardPage() {
   const [stats, setStats] = useState<{
@@ -34,19 +102,23 @@ export default function AdminDashboardPage() {
   const [buscaAssociado, setBuscaAssociado] = useState('');
   const [selectedAssociado, setSelectedAssociado] = useState<Associado | null>(null);
   const [eventosInscricaoAberta, setEventosInscricaoAberta] = useState<Campaign[]>([]);
+  const [abaLista, setAbaLista] = useState<'eventos' | 'auditorio'>('eventos');
+  const [extras, setExtras] = useState<DashExtras | null>(null);
 
   useEffect(() => {
     const token = localStorage.getItem('cdl_admin_token');
     if (!token) return;
 
     // Páginas (carrossel) e notícias usam Firestore
-    const pagesPromise = listCarouselSlides().then((items) => items.length).catch(() => 0);
-    const newsPromise = listNews(false, 500)
-      .then((items) => ({
-        count: items.length,
-        totalViews: items.reduce((acc, n) => acc + (n.viewCount ?? 0), 0),
-      }))
-      .catch(() => ({ count: 0, totalViews: 0 }));
+    const carouselPromise = listCarouselSlides()
+      .then((items) => ({ total: items.length, ativos: items.filter((i) => i.enabled !== false).length }))
+      .catch(() => ({ total: 0, ativos: 0 }));
+    const pagesPromise = carouselPromise.then((c) => c.total);
+    // Recentes: orderBy(publishedAt) + limit(5). Mais vistas: orderBy(viewCount) + limit(5).
+    const noticiasRecentesPromise = listNews(false, 5).catch(() => [] as NewsItemFirestore[]);
+    const maisVistasPromise = listTopNewsByViews(5).catch(() => [] as DashExtras['noticiasMaisVistas']);
+    // Agregação (~1 leitura) em vez de baixar até 500 docs de notícias.
+    const newsPromise = getNewsDashboardStats().catch(() => ({ count: 0, totalViews: 0 }));
 
     // Próximos agendamentos do auditório
     const agendamentosPromise = listAgendamentos()
@@ -65,6 +137,9 @@ export default function AdminDashboardPage() {
     const associadosPromise = listAssociadosForAdmin()
       .then((associados) => {
         setAssociadosBusca(associados);
+        // Já carregados para a busca: ordenação no cliente, sem leitura extra.
+        const recentes = [...associados].sort((a, b) => toMillis(b.created_at) - toMillis(a.created_at)).slice(0, 5);
+        setExtras((prev) => ({ ...(prev ?? EMPTY_EXTRAS), associadosRecentes: recentes }));
         let ativos = 0;
         let emNegociacao = 0;
         let desativados = 0;
@@ -130,6 +205,7 @@ export default function AdminDashboardPage() {
     // API para diretoria, serviços, mensagens
     const eventosPromise = listCampaigns()
       .then((list) => {
+        setExtras((prev) => ({ ...(prev ?? EMPTY_EXTRAS), eventos: list }));
         const abertos = list.filter(isEventInscriptionOpen);
         abertos.sort((a, b) => {
           const da = (a.date ?? '').localeCompare(b.date ?? '', 'pt-BR');
@@ -147,10 +223,25 @@ export default function AdminDashboardPage() {
     const apiPromise = Promise.all([
       apiGet<unknown[]>('/directors', token).catch(() => []),
       apiGet<unknown[]>('/contact', token).catch(() => []),
-    ]).then(([directors, messages]) => ({
-      directors: (directors as unknown[]).length,
-      messages: (messages as unknown[]).length,
-    }));
+    ]).then(([directors, messages]) => {
+      const lista = messages as { read?: boolean }[];
+      const naoLidas = lista.filter((m) => m && m.read !== true).length;
+      return {
+        directors: (directors as unknown[]).length,
+        messages: lista.length,
+        naoLidas,
+      };
+    });
+    Promise.all([carouselPromise, noticiasRecentesPromise, maisVistasPromise, apiPromise]).then(([car, recentes, vistas, api]) => {
+      setExtras((prev) => ({
+        ...(prev ?? EMPTY_EXTRAS),
+        carouselAtivos: car.ativos,
+        carouselTotal: car.total,
+        noticiasRecentes: recentes.slice(0, 5),
+        noticiasMaisVistas: vistas.filter((n) => (n.viewCount ?? 0) > 0),
+        mensagensNaoLidas: api.naoLidas,
+      }));
+    });
 
     Promise.all([
       apiPromise,
@@ -163,7 +254,8 @@ export default function AdminDashboardPage() {
     ])
       .then(([apiStats, pagesCount, newsStats, agendamentos, associadosCount, eventosAbertos, parceirosCount]) => {
         setStats({
-          ...apiStats,
+          directors: apiStats.directors,
+          messages: apiStats.messages,
           pages: pagesCount,
           parceiros: parceirosCount,
           news: newsStats.count,
@@ -271,200 +363,431 @@ export default function AdminDashboardPage() {
     }
   }
 
+  const MONO = '[font-family:var(--font-geist-mono),ui-monospace,monospace]';
+  const LABEL = `${MONO} text-[10.5px] font-medium uppercase tracking-[0.14em] text-neutral-500`;
+  const CARD = 'rounded-[24px] border border-black/[0.06] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_-12px_rgba(0,0,0,0.08)]';
+  const HATCH =
+    'bg-[repeating-linear-gradient(135deg,rgba(0,0,0,0.035)_0px,rgba(0,0,0,0.035)_1px,transparent_1px,transparent_9px)]';
+  const hoje = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
+  const ex = extras ?? EMPTY_EXTRAS;
+  const hojeYmd = new Date().toLocaleDateString('sv-SE');
+  const em7Ymd = new Date(Date.now() + 7 * 86400000).toLocaleDateString('sv-SE');
+  const eventosSemana = ex.eventos
+    .map((c) => ({ c, ymd: decodeEventDateTime(c.date).date }))
+    .filter(({ ymd }) => ymd && ymd >= hojeYmd && ymd <= em7Ymd)
+    .sort((a, b) => a.ymd.localeCompare(b.ymd));
+  const rankingInscritos = ex.eventos
+    .map((c) => ({ c, n: parseInscriptionWebCountField(c.inscriptionWebCount) }))
+    .filter(({ n }) => n > 0)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 6);
+  const eventosRecentes = [...ex.eventos].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)).slice(0, 5);
+  const fmtDia = (v: unknown) => {
+    const ms = toMillis(v);
+    return ms ? new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }) : '—';
+  };
+  const pendentes = proximosAgendamentos.filter((a) => a.extendedProps.status === 'pendente');
+  const iniciais = (nome: string) =>
+    nome
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase())
+      .join('') || '—';
+  const statusPill = (status: string) =>
+    status === 'confirmado'
+      ? 'bg-[#E9FBF5] text-neutral-900'
+      : status === 'pendente'
+        ? 'bg-[#2ED1A2] text-neutral-900'
+        : 'bg-neutral-100 text-neutral-600';
+
   return (
-    <div className="w-full max-w-full overflow-x-hidden">
-      <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
-      <p className="mt-1 text-cdl-gray-text">Visão geral do conteúdo do site</p>
-      
-      {/* Card de Associados em Destaque */}
-      <div className="mb-4 mt-4 grid grid-cols-2 gap-2.5 sm:mb-6 sm:mt-8 sm:gap-4">
-        <Link
-          href="/admin/associados?status=ativo"
-          className="block rounded-xl border-2 border-transparent bg-gradient-to-r from-cdl-blue to-cdl-blue-dark p-4 text-white transition-all hover:border-white/20 hover:shadow-lg sm:p-8"
-        >
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-blue-100 sm:text-sm">Associados ativos</p>
-              <p className="mt-1 text-3xl font-bold sm:mt-2 sm:text-4xl">{stats?.associates ?? '—'}</p>
-              <p className="mt-0.5 text-xs text-blue-100 sm:mt-1 sm:text-sm">Somente cadastro com status ativo</p>
-            </div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/20 sm:h-16 sm:w-16">
-              <svg
-                className="h-5 w-5 text-white sm:h-8 sm:w-8"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656-.126-1.283-.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"
-                />
-              </svg>
-            </div>
-          </div>
-        </Link>
-
-        <Link
-          href="/admin/associados?status=em_negociacao"
-          className="block rounded-xl border-2 border-transparent bg-gradient-to-r from-amber-500 to-orange-600 p-4 text-white transition-all hover:border-white/20 hover:shadow-lg sm:p-8"
-        >
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs font-medium text-amber-100 sm:text-sm">Em Negociação</p>
-              <p className="mt-1 text-3xl font-bold sm:mt-2 sm:text-4xl">{stats?.emNegociacao ?? '—'}</p>
-              <p className="mt-0.5 text-xs text-amber-100 sm:mt-1 sm:text-sm">Processos em andamento</p>
-            </div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/20 sm:h-16 sm:w-16">
-              <svg
-                className="h-5 w-5 text-white sm:h-8 sm:w-8"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-                />
-              </svg>
-            </div>
-          </div>
-        </Link>
-      </div>
-
-      <div className="mb-4 rounded-xl border border-gray-200 bg-white p-3 sm:mb-6 sm:p-4">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-900 sm:text-base">Busca rápida de associado</h2>
+    <div className="w-full max-w-full overflow-x-hidden pb-6">
+      {/* Cabeçalho */}
+      <header className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <p className={LABEL}>Converge / Visão geral</p>
+          <h1 className="mt-2 text-4xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">Visão geral</h1>
+          <p className={`${MONO} mt-2 text-xs capitalize text-neutral-500`}>{hoje}</p>
+        </div>
+        <div className="flex items-center gap-2">
           <Link
-            href="/admin/associados"
-            className="text-xs font-medium text-cdl-blue hover:text-cdl-blue-dark"
+            href="/admin/contato"
+            className="relative inline-flex h-11 w-11 items-center justify-center rounded-full border border-black/[0.08] bg-white text-neutral-700 shadow-sm hover:bg-neutral-50"
+            aria-label="Mensagens"
+            title="Mensagens"
           >
-            Ver lista completa
+            <svg className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth={1.6} viewBox="0 0 24 24" aria-hidden>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2a2 2 0 01-.6 1.4L4 17h5m6 0a3 3 0 11-6 0" />
+            </svg>
+            {(stats?.messages ?? 0) > 0 && (
+              <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-white" />
+            )}
+          </Link>
+          <Link
+            href="/admin/informativos/adicionar"
+            className="inline-flex h-11 items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 text-sm font-medium text-neutral-900 shadow-sm hover:bg-gelo"
+          >
+            <span className="text-base leading-none text-cobalto">+</span> Informativo
+          </Link>
+          <Link
+            href="/admin/eventos/novo"
+            className="inline-flex h-11 items-center gap-2 rounded-full bg-cobalto px-5 text-sm font-medium text-white shadow-[0_8px_20px_-10px_rgba(29,63,214,0.7)] hover:bg-cobalto-dark"
+          >
+            <span className="text-base leading-none">+</span> Novo evento
+          </Link>
+        </div>
+      </header>
+
+      {/* Busca rápida */}
+      <section className={`${CARD} p-5 sm:p-6`}>
+        <div className="flex items-center justify-between gap-3">
+          <p className={LABEL}>Busca rápida de associado</p>
+          <Link href="/admin/associados" className={`${MONO} text-[11px] uppercase tracking-wider text-neutral-500 hover:text-neutral-900`}>
+            Ver todos →
           </Link>
         </div>
         <input
-          type="text"
+          type="search"
           value={buscaAssociado}
           onChange={(e) => setBuscaAssociado(e.target.value)}
           placeholder="Buscar por nome, empresa ou CNPJ..."
-          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-cdl-blue focus:ring-2 focus:ring-cdl-blue"
+          className="mt-3 w-full rounded-full border border-black/[0.08] bg-neutral-50 px-4 py-2.5 text-sm outline-none focus:border-neutral-400 focus:bg-white"
         />
         {buscaAssociado.trim() && (
-          <div className="mt-2 overflow-hidden rounded-lg border border-gray-200">
+          <ul className="mt-3 divide-y divide-black/[0.06] overflow-hidden rounded-2xl border border-black/[0.06]">
             {resultadosBuscaAssociado.length === 0 ? (
-              <p className="p-3 text-sm text-gray-500">Nenhum associado encontrado.</p>
+              <li className="p-3 text-sm text-neutral-500">Nenhum associado encontrado.</li>
             ) : (
-              <ul className="divide-y divide-gray-100">
-                {resultadosBuscaAssociado.map((assoc) => (
-                  <li key={assoc.id} className="p-3 text-sm">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-gray-900">{assoc.nome || '—'}</p>
-                        <p className="truncate text-xs text-gray-600">{assoc.empresa || '—'}</p>
-                        <p className="text-xs text-gray-500">{assoc.cnpj || 'CNPJ não informado'}</p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedAssociado(assoc)}
-                          className="rounded-md border border-cdl-blue/30 bg-cdl-blue/5 px-2.5 py-1.5 text-xs font-medium text-cdl-blue hover:bg-cdl-blue/10"
-                        >
-                          Ver
-                        </button>
-                        <Link
-                          href={`/admin/associados/editar?id=${encodeURIComponent(assoc.id)}`}
-                          className="rounded-md bg-cdl-blue px-2.5 py-1.5 text-xs font-medium text-white hover:bg-cdl-blue-dark"
-                        >
-                          Abrir
-                        </Link>
-                      </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              resultadosBuscaAssociado.map((assoc) => (
+                <li key={assoc.id} className="flex items-center justify-between gap-3 p-3 text-sm">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-neutral-950">{assoc.nome || '—'}</p>
+                    <p className={`${MONO} truncate text-[11px] text-neutral-500`}>
+                      {assoc.empresa || '—'} · {assoc.cnpj || 'CNPJ não informado'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAssociado(assoc)}
+                      className="rounded-full border border-black/[0.1] px-3 py-1 text-xs text-neutral-700 hover:bg-neutral-50"
+                    >
+                      Ver dados
+                    </button>
+                    <Link
+                      href={`/admin/associados/editar?id=${encodeURIComponent(assoc.id)}`}
+                      className="rounded-full bg-neutral-950 px-3 py-1 text-xs text-white hover:bg-neutral-800"
+                    >
+                      Editar
+                    </Link>
+                  </div>
+                </li>
+              ))
             )}
+          </ul>
+        )}
+      </section>
+
+      {/* Hero */}
+      <section className={`${CARD} mt-5 p-5 sm:p-7`}>
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-[#2ED1A2]" />
+              <p className={LABEL}>Associados ativos</p>
+            </div>
+            <Link href="/admin/associados?status=ativo" className="mt-3 flex items-end gap-3">
+              <span className="text-7xl font-extralight leading-none tracking-tight text-neutral-950 sm:text-8xl">
+                {stats?.associates ?? '—'}
+              </span>
+            </Link>
+            <Link
+              href="/admin/associados?status=em_negociacao"
+              className={`${MONO} mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#2ED1A2] px-3 py-1 text-xs font-medium text-neutral-900`}
+            >
+              +{stats?.emNegociacao ?? 0} em negociação
+            </Link>
+            <dl className="mt-6 divide-y divide-black/[0.06] border-y border-black/[0.06]">
+              {cards.map((c) => (
+                <Link key={c.label} href={c.href} className="flex items-center justify-between py-2.5 text-sm hover:bg-neutral-50">
+                  <dt className="text-neutral-600">{c.label}</dt>
+                  <dd className={`${MONO} text-neutral-950`}>{c.value}</dd>
+                </Link>
+              ))}
+            </dl>
+          </div>
+
+          <div className="flex min-w-0 flex-col">
+            <p className={LABEL}>Audiência das notícias</p>
+            <div className="mt-3 flex flex-wrap items-end gap-x-4 gap-y-1">
+              <span className="text-5xl font-extralight leading-none tracking-tight text-neutral-950 sm:text-6xl">
+                {stats ? stats.newsViews.toLocaleString('pt-BR') : '—'}
+              </span>
+              <span className={`${MONO} pb-1 text-[11px] text-neutral-500`}>visualizações acumuladas · {stats?.news ?? 0} notícias</span>
+            </div>
+            <p className={`${MONO} mt-2 text-[10.5px] text-neutral-400`}>Sem histórico diário — tendência indisponível.</p>
+            <div className="mt-5 flex items-center justify-between">
+              <p className={LABEL}>Notícias mais vistas</p>
+              <Link href="/admin/noticias" className={`${MONO} text-[11px] uppercase tracking-wider text-neutral-500 hover:text-cobalto`}>Ver todas →</Link>
+            </div>
+            <div className="mt-3">
+              {ex.noticiasMaisVistas.length === 0 ? (
+                <p className="rounded-2xl bg-gelo p-4 text-sm text-neutral-500">Ainda não há visualizações registradas nas notícias.</p>
+              ) : (
+                <BarList
+                  tone="cobalto"
+                  items={ex.noticiasMaisVistas.map((n) => ({
+                    key: n.id,
+                    label: n.title || 'Sem título',
+                    value: n.viewCount ?? 0,
+                    href: `/admin/noticias/editar?id=${encodeURIComponent(n.id)}`,
+                  }))}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+
+        {(stats?.emNegociacao ?? 0) > 0 && (
+          <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-black/[0.06] bg-neutral-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="flex items-center gap-2 text-sm text-neutral-700">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
+              {stats?.emNegociacao} associado(s) em negociação aguardando acompanhamento.
+            </p>
+            <Link
+              href="/admin/associados?status=em_negociacao"
+              className="inline-flex h-9 shrink-0 items-center justify-center rounded-full bg-neutral-950 px-4 text-xs font-medium text-white hover:bg-neutral-800"
+            >
+              Ver associados
+            </Link>
           </div>
         )}
+      </section>
+
+      {/* Pendências do dia */}
+      <section className="mt-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {(
+          [
+            ['Mensagens não lidas', ex.mensagensNaoLidas, '/admin/contato', 'Abrir caixa', ex.mensagensNaoLidas > 0],
+            ['Eventos nos próximos 7 dias', eventosSemana.length, '/admin/eventos', 'Ver eventos', false],
+            ['Agendamentos pendentes', pendentes.length, '/admin/agendamentos', 'Revisar', pendentes.length > 0],
+            ['Carrossel ativo', `${ex.carouselAtivos}/${ex.carouselTotal}`, '/admin/carousel', 'Gerenciar', false],
+          ] as const
+        ).map(([label, value, href, cta, alerta]) => (
+          <Link key={label} href={href} className="flex flex-col justify-between rounded-[20px] border border-black/[0.06] bg-white p-4 shadow-[0_1px_2px_rgba(11,18,32,0.04),0_8px_24px_-14px_rgba(11,18,32,0.12)] hover:border-cobalto/30">
+            <div className="flex items-start justify-between gap-2">
+              <p className={LABEL}>{label}</p>
+              {alerta && <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full bg-red-500" />}
+            </div>
+            <p className="mt-3 text-3xl font-light tracking-tight text-neutral-950">{extras || stats ? value : '—'}</p>
+            <p className={`${MONO} mt-2 text-[11px] text-cobalto`}>{cta} →</p>
+          </Link>
+        ))}
+      </section>
+
+      {/* Ranking + aniversariantes */}
+      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <section className={`${CARD} p-5 sm:p-6`}>
+          <div className="flex items-center justify-between">
+            <p className={LABEL}>Ranking · eventos com mais inscritos</p>
+            <Link href="/admin/eventos/inscritos" className={`${MONO} text-[11px] uppercase tracking-wider text-neutral-500 hover:text-cobalto`}>Inscritos →</Link>
+          </div>
+          <div className="mt-4">
+            {rankingInscritos.length === 0 ? (
+              <p className="rounded-2xl bg-gelo p-4 text-sm text-neutral-500">Nenhum evento com inscrições pelo site ainda.</p>
+            ) : (
+              <BarList
+                tone="menta"
+                items={rankingInscritos.map(({ c, n }) => ({
+                  key: c.id ?? c.title,
+                  label: c.title || 'Sem título',
+                  value: n,
+                  href: `/admin/eventos/inscritos?eventId=${encodeURIComponent(c.id ?? '')}`,
+                }))}
+              />
+            )}
+          </div>
+        </section>
+
+        <section className={`${CARD} p-5 sm:p-6`}>
+          <div className="flex items-center justify-between">
+            <p className={LABEL}>Próximos aniversariantes</p>
+            <Link href="/admin/aniversarios" className={`${MONO} text-[11px] uppercase tracking-wider text-neutral-500 hover:text-cobalto`}>Ver todos →</Link>
+          </div>
+          <ul className="mt-3 divide-y divide-black/[0.06]">
+            {proximosAniversarios.length === 0 ? (
+              <li className="py-6 text-center text-sm text-neutral-500">Nenhum aniversário nos próximos 90 dias.</li>
+            ) : (
+              proximosAniversarios.map((a, i) => (
+                <li key={`${a.nome}-${i}`} className="flex items-center gap-3 py-2.5">
+                  {a.foto ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={a.foto} alt={a.nome} className="h-9 w-9 shrink-0 rounded-full object-cover" />
+                  ) : (
+                    <span className={`${MONO} flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gelo text-[11px] text-neutral-700`}>
+                      {iniciais(a.nome)}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-neutral-950">{a.nome}</p>
+                    <p className="truncate text-xs text-neutral-500">{a.empresa}</p>
+                  </div>
+                  <span className={`${MONO} hidden shrink-0 rounded-full bg-menta-soft px-2 py-0.5 text-[11px] text-menta-dark sm:inline`}>{a.data.slice(0, 5)}</span>
+                  <button
+                    type="button"
+                    onClick={() => void compartilharAniversariante(a)}
+                    className="shrink-0 rounded-full bg-neutral-950 px-3 py-1 text-xs text-white hover:bg-neutral-800"
+                  >
+                    Parabenizar
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+        </section>
       </div>
 
-      {/* Outros Cards */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
-        {cards.map((c) => (
-          <Link
-            key={c.label}
-            href={c.href}
-            className="block rounded-xl border border-gray-200 bg-white p-3 transition-all hover:border-cdl-blue/30 hover:shadow-md sm:p-6"
-          >
-            <p className="text-xs font-medium text-cdl-gray-text sm:text-sm">{c.label}</p>
-            <p className="mt-1 text-xl font-bold text-gray-900 sm:mt-2 sm:text-2xl">{c.value}</p>
-          </Link>
+      {/* Recentes */}
+      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-3">
+        {(
+          [
+            {
+              titulo: 'Notícias recentes',
+              href: '/admin/noticias',
+              vazio: 'Nenhuma notícia ainda.',
+              itens: ex.noticiasRecentes.map((n) => ({
+                key: n.id,
+                titulo: n.title || 'Sem título',
+                sub: fmtDia(n.publishedAt || n.createdAt),
+                pill: n.published ? 'Publicada' : 'Rascunho',
+                ok: n.published,
+                href: `/admin/noticias/editar?id=${encodeURIComponent(n.id ?? "")}`,
+              })),
+            },
+            {
+              titulo: 'Eventos recentes',
+              href: '/admin/eventos',
+              vazio: 'Nenhum evento ainda.',
+              itens: eventosRecentes.map((c) => ({
+                key: c.id ?? c.title,
+                titulo: c.title || 'Sem título',
+                sub: c.date ? formatEventDateForDisplay(c.date) : 'Sem data',
+                pill: c.published === false ? 'Rascunho' : 'Publicado',
+                ok: c.published !== false,
+                href: `/admin/eventos/${c.id}`,
+              })),
+            },
+            {
+              titulo: 'Associados recentes',
+              href: '/admin/associados',
+              vazio: 'Nenhum associado ainda.',
+              itens: ex.associadosRecentes.map((a) => ({
+                key: a.id,
+                titulo: a.nome || a.empresa || '—',
+                sub: `${a.empresa || '—'} · ${fmtDia(a.created_at)}`,
+                pill: labelStatusAssociado(a.status),
+                ok: (a.status ?? 'ativo') === 'ativo',
+                href: `/admin/associados/editar?id=${encodeURIComponent(a.id)}`,
+              })),
+            },
+          ] as const
+        ).map((bloco) => (
+          <section key={bloco.titulo} className={`${CARD} p-5 sm:p-6`}>
+            <div className="flex items-center justify-between">
+              <p className={LABEL}>{bloco.titulo}</p>
+              <Link href={bloco.href} className={`${MONO} text-[11px] uppercase tracking-wider text-neutral-500 hover:text-cobalto`}>Ver →</Link>
+            </div>
+            <ul className="mt-3 divide-y divide-black/[0.06]">
+              {bloco.itens.length === 0 ? (
+                <li className="py-6 text-center text-sm text-neutral-500">{bloco.vazio}</li>
+              ) : (
+                bloco.itens.map((it) => (
+                  <li key={it.key}>
+                    <Link href={it.href} className="flex items-center gap-3 py-2.5 hover:text-cobalto">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-neutral-950">{it.titulo}</p>
+                        <p className={`${MONO} truncate text-[11px] text-neutral-500`}>{it.sub}</p>
+                      </div>
+                      <span className={`${MONO} shrink-0 rounded-full px-2 py-0.5 text-[10.5px] ${it.ok ? 'bg-menta-soft text-menta-dark' : 'bg-gelo text-neutral-600'}`}>
+                        {it.pill}
+                      </span>
+                    </Link>
+                  </li>
+                ))
+              )}
+            </ul>
+          </section>
         ))}
       </div>
 
-      {/* Eventos com inscrição aberta */}
-      <div className="mt-5 sm:mt-8">
-        <div className="mb-3 flex items-center justify-between sm:mb-4">
-          <h2 className="text-base font-semibold text-gray-900 sm:text-lg">Eventos com inscrição aberta</h2>
-          <Link
-            href="/admin/eventos"
-            className="text-xs font-medium text-cdl-blue hover:text-cdl-blue-dark sm:text-sm"
-          >
-            Ver todos
-          </Link>
-        </div>
 
-        {eventosInscricaoAberta.length === 0 ? (
-          <div className="rounded-xl border border-gray-200 bg-white p-5 text-center sm:p-8">
-            <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 sm:mb-4 sm:h-12 sm:w-12">
-              <svg className="h-5 w-5 text-gray-400 sm:h-6 sm:w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-              </svg>
-            </div>
-            <p className="text-gray-500">Nenhum evento com inscrição aberta no momento</p>
-            <p className="mt-1 text-sm text-gray-400">
-              Publicados no site, com formulário ou link de inscrição e sem encerramento manual.
-            </p>
+      {/* Linha inferior */}
+      <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <section className={`${CARD} p-5 sm:p-6`}>
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                ['eventos', 'Inscrição aberta', eventosInscricaoAberta.length],
+                ['auditorio', 'Auditório', proximosAgendamentos.length],
+              ] as const
+            ).map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setAbaLista(key)}
+                className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm transition-colors ${
+                  abaLista === key ? 'bg-cobalto text-white' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
+                }`}
+              >
+                {label}
+                <span className={`${MONO} text-[11px] ${abaLista === key ? 'text-white/70' : 'text-neutral-400'}`}>{count}</span>
+              </button>
+            ))}
+            <Link
+              href={abaLista === 'eventos' ? '/admin/eventos' : '/admin/agendamentos'}
+              className={`${MONO} ml-auto text-[11px] uppercase tracking-wider text-neutral-500 hover:text-neutral-900`}
+            >
+              Ver todos →
+            </Link>
           </div>
-        ) : (
-          <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-            <div className="divide-y divide-gray-100">
-              {eventosInscricaoAberta.map((ev) => {
-                const reg = getEffectiveRegistration(ev);
-                const tipoInscricao =
-                  reg.kind === 'form' ? 'Formulário no site' : reg.kind === 'external' ? 'Link externo' : '—';
-                return (
-                  <div key={ev.id} className="p-2.5 transition-colors hover:bg-gray-50 sm:p-3">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="truncate text-sm font-medium text-gray-900">{ev.title}</h3>
-                          <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-800">
-                            Inscrição aberta
-                          </span>
+
+          <ul className="mt-4 divide-y divide-black/[0.06]">
+            {abaLista === 'eventos' ? (
+              eventosInscricaoAberta.length === 0 ? (
+                <li className="py-8 text-center text-sm text-neutral-500">Nenhum evento com inscrição aberta no momento.</li>
+              ) : (
+                eventosInscricaoAberta.map((ev) => {
+                  const reg = getEffectiveRegistration(ev);
+                  const tipoInscricao =
+                    reg.kind === 'form' ? 'Formulário no site' : reg.kind === 'external' ? 'Link externo' : '—';
+                  return (
+                    <li key={ev.id} className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-black/[0.06] bg-neutral-50 text-neutral-600">
+                          <svg className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth={1.6} viewBox="0 0 24 24" aria-hidden>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3M4 11h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z" />
+                          </svg>
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-neutral-950">{ev.title}</p>
+                          <p className={`${MONO} truncate text-[11px] text-neutral-500`}>
+                            {ev.date ? formatEventDateForDisplay(ev.date) : 'Sem data'}
+                            {ev.category ? ` · ${ev.category}` : ''} · {tipoInscricao}
+                          </p>
                         </div>
-                        <p className="mt-0.5 truncate text-xs text-gray-600">
-                          {ev.date ? formatEventDateForDisplay(ev.date) : 'Sem data'}
-                          {ev.category ? ` · ${ev.category}` : ''}
-                          {' · '}
-                          {tipoInscricao}
-                        </p>
                       </div>
-                      <div className="flex shrink-0 flex-wrap gap-1.5">
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="rounded-full bg-[#E9FBF5] px-2.5 py-1 text-[11px] font-medium text-neutral-900">Inscrição aberta</span>
                         {ev.id && (
                           <>
-                            <Link
-                              href={`/admin/eventos/${ev.id}`}
-                              className="inline-flex h-8 items-center rounded-md bg-slate-100 px-2.5 text-xs font-medium text-slate-800 ring-1 ring-slate-200/80 hover:bg-slate-200"
-                            >
+                            <Link href={`/admin/eventos/${ev.id}`} className="rounded-full border border-black/[0.1] px-3 py-1 text-xs text-neutral-700 hover:bg-neutral-50">
                               Detalhes
                             </Link>
                             {reg.kind === 'form' && (
                               <Link
                                 href={`/admin/eventos/inscritos?eventId=${encodeURIComponent(ev.id)}`}
-                                className="inline-flex h-8 items-center rounded-md bg-emerald-50 px-2 text-xs font-medium text-emerald-800 ring-1 ring-emerald-100/80 hover:bg-emerald-100"
+                                className="rounded-full bg-neutral-950 px-3 py-1 text-xs text-white hover:bg-neutral-800"
                               >
                                 Inscritos
                               </Link>
@@ -472,182 +795,67 @@ export default function AdminDashboardPage() {
                           </>
                         )}
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Próximos Agendamentos do Auditório */}
-      <div className="mt-5 sm:mt-8">
-        <div className="mb-3 flex items-center justify-between sm:mb-4">
-          <h2 className="text-base font-semibold text-gray-900 sm:text-lg">Próximos Agendamentos do Auditório</h2>
-          <Link
-            href="/admin/agendamentos"
-            className="text-xs font-medium text-cdl-blue hover:text-cdl-blue-dark sm:text-sm"
-          >
-            Ver todos
-          </Link>
-        </div>
-        
-        {proximosAgendamentos.length === 0 ? (
-          <div className="rounded-xl border border-gray-200 bg-white p-5 text-center sm:p-8">
-            <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 sm:mb-4 sm:h-12 sm:w-12">
-              <svg className="h-5 w-5 text-gray-400 sm:h-6 sm:w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-              </svg>
-            </div>
-            <p className="text-gray-500">Nenhum agendamento futuro encontrado</p>
-            <p className="text-sm text-gray-400 mt-1">Os próximos agendamentos aparecerão aqui</p>
-          </div>
-        ) : (
-          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-            <div className="divide-y divide-gray-100">
-              {proximosAgendamentos.map((agendamento) => (
-                <div key={agendamento.id} className="p-2.5 transition-colors hover:bg-gray-50 sm:p-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3 flex-1 min-w-0">
-                      <span
-                        className="flex-shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-white sm:text-xs"
-                        style={{ backgroundColor: agendamento.backgroundColor }}
-                      >
-                        {getStatusLabel(agendamento.extendedProps.status)}
-                      </span>
-                      <h3 className="truncate text-sm font-medium text-gray-900">{agendamento.title}</h3>
-                      <span className="flex-shrink-0 text-[11px] text-gray-600 sm:text-xs">{formatDate(agendamento.start)}</span>
-                      {agendamento.extendedProps.solicitante && (
-                        <span className="truncate text-[11px] text-gray-600 sm:text-xs">{agendamento.extendedProps.solicitante}</span>
-                      )}
-                    </div>
-                    <Link
-                      href={`/admin/agendamentos?id=${agendamento.id}`}
-                      className="ml-2 flex-shrink-0 rounded bg-cdl-blue px-2 py-1 text-[11px] text-white transition-colors hover:bg-cdl-blue-dark sm:ml-3 sm:text-xs"
-                    >
-                      Ver
-                    </Link>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Próximos Aniversários */}
-      <div className="mt-5 sm:mt-8">
-        <div className="mb-3 flex items-center justify-between sm:mb-4">
-          <h2 className="text-base font-semibold text-gray-900 sm:text-lg">Próximos Aniversários</h2>
-          <Link
-            href="/admin/aniversarios"
-            className="text-xs font-medium text-cdl-blue hover:text-cdl-blue-dark sm:text-sm"
-          >
-            Ver todos
-          </Link>
-        </div>
-        
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <div className="divide-y divide-gray-100">
-            {proximosAniversarios.length === 0 ? (
-              <div className="p-5 text-center sm:p-8">
-                <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-pink-100 sm:mb-4 sm:h-12 sm:w-12">
-                  <svg className="h-5 w-5 text-pink-400 sm:h-6 sm:w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                </div>
-                <p className="text-gray-500">Nenhum aniversário encontrado</p>
-                <p className="text-sm text-gray-400 mt-1">Os próximos aniversários aparecerão aqui</p>
-              </div>
+                    </li>
+                  );
+                })
+              )
+            ) : proximosAgendamentos.length === 0 ? (
+              <li className="py-8 text-center text-sm text-neutral-500">Nenhum agendamento futuro.</li>
             ) : (
-              proximosAniversarios.map((aniversariante, index) => (
-                <div key={index} className="p-2.5 transition-colors hover:bg-gray-50 sm:p-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3 flex-1 min-w-0">
-                      <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-r from-pink-400 to-purple-400 sm:h-8 sm:w-8">
-                        {aniversariante.foto ? (
-                          <img
-                            src={aniversariante.foto}
-                            alt={`Foto de ${aniversariante.nome}`}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <svg className="h-3.5 w-3.5 text-white sm:h-4 sm:w-4" fill="currentColor" viewBox="0 0 20 20">
-                            <path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd" />
-                          </svg>
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <h3 className="truncate text-sm font-medium text-gray-900">{aniversariante.nome}</h3>
-                        <span className="text-[11px] text-gray-600 sm:text-xs">{aniversariante.empresa}</span>
-                      </div>
-                      <span className="flex-shrink-0 rounded-full bg-pink-100 px-2 py-1 text-[11px] font-medium text-pink-800 sm:text-xs">
-                        {aniversariante.data}
-                      </span>
-                      <div className="ml-2 flex shrink-0 items-center gap-1">
-                        <Link
-                          href="/admin/aniversarios"
-                          title="Ver aniversariantes"
-                          aria-label="Ver aniversariantes"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-cdl-blue/10 text-cdl-blue ring-1 ring-cdl-blue/15 hover:bg-cdl-blue/15"
-                        >
-                          <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                            />
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M2.458 12C3.732 7.943 7.523 5 12 5c4.477 0 8.268 2.943 9.542 7-1.274 4.057-5.065 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                            />
-                          </svg>
-                        </Link>
-                        <Link
-                          href="/admin/aniversarios"
-                          title="Abrir card de aniversário"
-                          aria-label="Abrir card de aniversário"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-purple-50 text-purple-700 ring-1 ring-purple-200 hover:bg-purple-100"
-                        >
-                          <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M3 7h18M7 3h10l1 4H6l1-4zm-2 4h14v14H5V7zm8 4v6m-3-3h6"
-                            />
-                          </svg>
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => void compartilharAniversariante(aniversariante)}
-                          title="Compartilhar aniversariante"
-                          aria-label="Compartilhar aniversariante"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100"
-                        >
-                          <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M8.684 13.342C9.113 12.458 10 11.833 11 11.833c1 0 1.887.625 2.316 1.509M15 8a3 3 0 11-6 0 3 3 0 016 0zM19 21H5a2 2 0 01-2-2v-1a4 4 0 014-4h10a4 4 0 014 4v1a2 2 0 01-2 2z"
-                            />
-                          </svg>
-                        </button>
-                      </div>
-                    </div>
+              proximosAgendamentos.map((ag) => (
+                <li key={ag.id} className="flex items-center gap-3 py-3.5">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-black/[0.06] bg-neutral-50 text-neutral-600">
+                    <svg className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth={1.6} viewBox="0 0 24 24" aria-hidden>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-neutral-950">{ag.title}</p>
+                    <p className={`${MONO} truncate text-[11px] text-neutral-500`}>
+                      {formatDate(ag.start)}
+                      {ag.extendedProps.solicitante ? ` · ${ag.extendedProps.solicitante}` : ''}
+                    </p>
                   </div>
-                </div>
+                  <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ${statusPill(ag.extendedProps.status)}`}>
+                    {ag.extendedProps.status === 'cancelado' && <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-red-500 align-middle" />}
+                    {getStatusLabel(ag.extendedProps.status)}
+                  </span>
+                  <Link href={`/admin/agendamentos?id=${ag.id}`} className="shrink-0 rounded-full border border-black/[0.1] px-3 py-1 text-xs text-neutral-700 hover:bg-neutral-50">
+                    Ver
+                  </Link>
+                </li>
               ))
             )}
-          </div>
-        </div>
-      </div>
+          </ul>
+        </section>
 
+        <section className={`${CARD} ${HATCH} p-5 sm:p-6`}>
+          <div className="flex items-center justify-between">
+            <p className={LABEL}>Precisa de você</p>
+            <span className={`${MONO} rounded-full bg-neutral-950 px-2 py-0.5 text-[11px] text-white`}>
+              {pendentes.length}
+            </span>
+          </div>
+          <div className="mt-4 space-y-3">
+            {pendentes.map((ag) => (
+              <div key={`p-${ag.id}`} className="rounded-2xl border border-black/[0.06] bg-white p-4 shadow-sm">
+                <p className={LABEL}>Agendamento pendente</p>
+                <p className="mt-1.5 truncate text-sm font-medium text-neutral-950">{ag.title}</p>
+                <p className={`${MONO} text-[11px] text-neutral-500`}>{formatDate(ag.start)}</p>
+                <Link
+                  href={`/admin/agendamentos?id=${ag.id}`}
+                  className="mt-3 inline-flex h-8 items-center rounded-full bg-neutral-950 px-4 text-xs font-medium text-white hover:bg-neutral-800"
+                >
+                  Revisar
+                </Link>
+              </div>
+            ))}
+            {pendentes.length === 0 && (
+              <p className="rounded-2xl border border-black/[0.06] bg-white p-4 text-sm text-neutral-500">Nada pendente por aqui.</p>
+            )}
+          </div>
+        </section>
+      </div>
       {selectedAssociado && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
           <div className="w-full max-w-4xl max-h-[calc(100vh-1.5rem)] overflow-y-auto rounded-xl bg-white shadow-xl sm:max-h-[calc(100vh-2rem)]">

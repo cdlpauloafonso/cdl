@@ -28,6 +28,9 @@ import {
   where,
   limit,
   getCountFromServer,
+  getAggregateFromServer,
+  count as firestoreCount,
+  sum as firestoreSum,
   increment,
   type QueryDocumentSnapshot,
   type DocumentData,
@@ -807,6 +810,51 @@ export async function listNews(onlyPublished: boolean, limitCount: number = 100)
     return items.slice(0, limitCount);
   }
   return items;
+}
+
+/**
+ * Contagem + soma de views para o dashboard admin.
+ * Usa agregação (~1 leitura faturável) em vez de baixar N documentos.
+ */
+export async function getNewsDashboardStats(): Promise<{ count: number; totalViews: number }> {
+  const db = getDb();
+  const col = collection(db, 'news');
+  try {
+    const snap = await getAggregateFromServer(col, {
+      countOfDocs: firestoreCount(),
+      totalViews: firestoreSum('viewCount'),
+    });
+    const data = snap.data();
+    return {
+      count: Number(data.countOfDocs ?? 0),
+      totalViews: Number(data.totalViews ?? 0),
+    };
+  } catch {
+    // Fallback: amostra pequena se agregação falhar (índice/campo ausente).
+    const sample = await listNews(false, 40);
+    return {
+      count: sample.length,
+      totalViews: sample.reduce((acc, n) => acc + (n.viewCount ?? 0), 0),
+    };
+  }
+}
+
+/** Top notícias por `viewCount` (índice de campo único automático; docs sem o campo ficam de fora). */
+export async function listTopNewsByViews(
+  max = 5,
+): Promise<{ id: string; title: string; viewCount: number; published: boolean }[]> {
+  const db = getDb();
+  const q = query(collection(db, 'news'), orderBy('viewCount', 'desc'), limit(max));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      title: data.title ?? '',
+      viewCount: parseNewsViewCount(data.viewCount),
+      published: data.published !== false,
+    };
+  });
 }
 
 export async function getNewsById(id: string): Promise<NewsItemFirestore | null> {

@@ -69,3 +69,7 @@ docs/deployment/_verify-raw/
 packages/**/*.js
 packages/**/*.js.map
 
+
+# Backups locais (credenciais / dumps)
+_local_backups/
+

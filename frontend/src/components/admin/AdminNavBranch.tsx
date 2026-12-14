@@ -25,26 +25,26 @@ function indentClass(depth: number): string {
 
 function linkClass(pathname: string, href: string, depth: number, nested: boolean): string {
   const active = isAdminNavHrefActive(pathname, href);
-  const base = `block rounded-md border-l-2 py-1.5 text-[13px] transition-colors ${indentClass(depth)} px-2.5`;
+  const base = `block rounded-xl border-l-2 py-1.5 text-[13px] transition-colors ${indentClass(depth)} px-2.5`;
   if (active) {
-    return `${base} border-cyan-400 bg-cyan-500/15 font-medium text-cyan-100`;
+    return `${base} border-transparent bg-white font-medium text-cobalto shadow-[0_1px_3px_rgba(0,0,0,0.08)]`;
   }
   if (nested) {
-    return `${base} border-transparent text-slate-500 hover:border-slate-600 hover:bg-slate-800/60 hover:text-slate-300`;
+    return `${base} border-transparent text-neutral-500 hover:bg-white/70 hover:text-neutral-900`;
   }
-  return `${base} border-transparent text-slate-400 hover:border-slate-600 hover:bg-slate-800/60 hover:text-slate-200`;
+  return `${base} border-transparent text-neutral-600 hover:bg-white/70 hover:text-neutral-900`;
 }
 
 function groupButtonClass(expanded: boolean, depth: number, nested: boolean): string {
   const indent = indentClass(depth);
-  const base = `flex w-full items-center justify-between gap-2 rounded-md border-l-2 py-1.5 text-left text-[13px] transition-colors ${indent} px-2.5`;
+  const base = `flex w-full items-center justify-between gap-2 rounded-xl border-l-2 py-1.5 text-left text-[13px] transition-colors ${indent} px-2.5`;
   if (expanded) {
-    return `${base} border-cyan-400/60 bg-cyan-500/10 font-medium text-cyan-100`;
+    return `${base} border-transparent bg-white/60 font-medium text-neutral-900`;
   }
   if (nested) {
-    return `${base} border-transparent font-medium text-slate-500 hover:border-slate-600 hover:bg-slate-800/60 hover:text-slate-300`;
+    return `${base} border-transparent font-medium text-neutral-500 hover:bg-white/70 hover:text-neutral-900`;
   }
-  return `${base} border-transparent font-medium text-slate-400 hover:border-slate-600 hover:bg-slate-800/60 hover:text-slate-200`;
+  return `${base} border-transparent font-medium text-neutral-600 hover:bg-white/70 hover:text-neutral-900`;
 }
 
 export function AdminNavBranch({
