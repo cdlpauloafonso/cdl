@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import { requireAdminAuth, type AdminAuthInfo } from '../lib/admin-auth.js';
 import { requireTenantAccess } from '../lib/tenant-access.js';
 import { resolveTenantId } from '../lib/tenant.js';
@@ -13,16 +13,21 @@ import {
   type SpcIntegrationPatch,
 } from '../lib/spc/integration-store.js';
 import { runSpcConsulta, SpcApiError, type SpcConsultaRequestBody } from '../lib/spc/client.js';
+import {
+  balconyProductCreateSchema,
+  balconyProductPatchSchema,
+  createBalconyProduct,
+  listBalconyProducts,
+  SPC_SALE_BELOW_COST,
+  updateBalconyProduct,
+  zodErrorMessage,
+} from '../lib/spc/balcony-products-store.js';
 
 const router = Router();
 
 router.use(requireAdminAuth, requireTenantAccess);
 
-async function requireSpcModuleLicensed(
-  req: import('express').Request,
-  res: import('express').Response,
-  next: import('express').NextFunction
-): Promise<void> {
+async function requireSpcModuleLicensed(req: Request, res: Response, next: NextFunction): Promise<void> {
   const tenantId = resolveTenantId(req);
   const platformEnabled = await isTenantIntegrationModuleEnabled(tenantId, 'spc');
   if (!platformEnabled) {
@@ -36,7 +41,7 @@ async function requireSpcModuleLicensed(
 
 router.use(requireSpcModuleLicensed);
 
-function adminUpdatedBy(req: import('express').Request): string | null {
+function adminUpdatedBy(req: Request): string | null {
   const admin = (req as typeof req & { admin?: AdminAuthInfo }).admin;
   return admin?.email ?? admin?.uid ?? null;
 }
@@ -55,6 +60,71 @@ router.get('/config', async (req, res) => {
   const tenantId = resolveTenantId(req);
   const doc = await readSpcIntegrationDoc(tenantId).catch(() => null);
   res.json(buildSpcIntegrationPublic(doc, envFallbackForSpc()));
+});
+
+router.get('/balcony-products', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const activeOnly =
+    req.query.active === 'true' || req.query.active === '1' || req.query.active === 'yes';
+
+  try {
+    const products = await listBalconyProducts(tenantId, { activeOnly });
+    res.json({ products });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao listar catálogo balcão';
+    const status = message === 'FIREBASE_ADMIN_NOT_CONFIGURED' ? 503 : 500;
+    res.status(status).json({ error: message });
+  }
+});
+
+router.post('/balcony-products', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const parsed = balconyProductCreateSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
+    return;
+  }
+
+  try {
+    const product = await createBalconyProduct(tenantId, parsed.data);
+    res.status(201).json({ product });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao criar produto balcão';
+    const status = message === 'FIREBASE_ADMIN_NOT_CONFIGURED' ? 503 : 500;
+    res.status(status).json({ error: message });
+  }
+});
+
+router.patch('/balcony-products/:id', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  if (!id) {
+    res.status(400).json({ error: 'id é obrigatório' });
+    return;
+  }
+
+  const parsed = balconyProductPatchSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
+    return;
+  }
+
+  try {
+    const product = await updateBalconyProduct(tenantId, id, parsed.data);
+    res.json({ product });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao atualizar produto balcão';
+    if (message === 'BALCONY_PRODUCT_NOT_FOUND') {
+      res.status(404).json({ error: message });
+      return;
+    }
+    if (message === SPC_SALE_BELOW_COST) {
+      res.status(400).json({ error: message });
+      return;
+    }
+    const status = message === 'FIREBASE_ADMIN_NOT_CONFIGURED' ? 503 : 500;
+    res.status(status).json({ error: message });
+  }
 });
 
 router.put('/config', async (req, res) => {

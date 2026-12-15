@@ -30,7 +30,8 @@
     "nodemailer": "^8.0.1",
     "resend": "^6.14.0",
     "sharp": "^0.35.2",
-    "undici": "^6.27.0"
+    "undici": "^6.27.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
