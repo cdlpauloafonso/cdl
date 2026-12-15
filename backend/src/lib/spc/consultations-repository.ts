@@ -196,38 +196,122 @@ export async function getConsultation(
   return row ? toRecord(row) : null;
 }
 
-export type ListSpcConsultationsFilters = {
+export type SpcConsultationsQueryFilters = {
   paymentStatus?: SpcPaymentStatus;
   operatorUserId?: string;
   productCode?: string;
+  paymentMethod?: SpcPaymentMethod;
   createdFrom?: Date;
   createdTo?: Date;
+};
+
+export type ListSpcConsultationsFilters = SpcConsultationsQueryFilters & {
   take?: number;
 };
+
+function buildConsultationsWhere(
+  tenantId: string,
+  filters?: SpcConsultationsQueryFilters,
+): Prisma.SpcConsultationWhereInput {
+  return {
+    tenantId,
+    ...(filters?.paymentStatus ? { paymentStatus: filters.paymentStatus } : {}),
+    ...(filters?.operatorUserId ? { operatorUserId: filters.operatorUserId } : {}),
+    ...(filters?.productCode ? { productCode: filters.productCode } : {}),
+    ...(filters?.paymentMethod
+      ? { paymentMethod: toPrismaPaymentMethod(filters.paymentMethod) }
+      : {}),
+    ...(filters?.createdFrom || filters?.createdTo
+      ? {
+          createdAt: {
+            ...(filters.createdFrom ? { gte: filters.createdFrom } : {}),
+            ...(filters.createdTo ? { lte: filters.createdTo } : {}),
+          },
+        }
+      : {}),
+  };
+}
 
 export async function listConsultations(
   tenantId: string,
   filters?: ListSpcConsultationsFilters,
 ): Promise<SpcConsultationRecord[]> {
   const rows = await prisma.spcConsultation.findMany({
-    where: {
-      tenantId,
-      ...(filters?.paymentStatus ? { paymentStatus: filters.paymentStatus } : {}),
-      ...(filters?.operatorUserId ? { operatorUserId: filters.operatorUserId } : {}),
-      ...(filters?.productCode ? { productCode: filters.productCode } : {}),
-      ...(filters?.createdFrom || filters?.createdTo
-        ? {
-            createdAt: {
-              ...(filters.createdFrom ? { gte: filters.createdFrom } : {}),
-              ...(filters.createdTo ? { lte: filters.createdTo } : {}),
-            },
-          }
-        : {}),
-    },
+    where: buildConsultationsWhere(tenantId, filters),
     orderBy: { createdAt: 'desc' },
     ...(filters?.take ? { take: filters.take } : {}),
   });
   return rows.map(toRecord);
+}
+
+export type SpcConsultationsStatusTotals = {
+  count: number;
+  receivedCentsSum: number;
+  spcCostCentsSum: number;
+};
+
+export type SpcConsultationsReportTotals = {
+  count: number;
+  receivedCentsSum: number;
+  spcCostCentsSum: number;
+  byStatus: Record<SpcPaymentStatus, SpcConsultationsStatusTotals>;
+};
+
+function emptyStatusTotals(): Record<SpcPaymentStatus, SpcConsultationsStatusTotals> {
+  return {
+    pendente: { count: 0, receivedCentsSum: 0, spcCostCentsSum: 0 },
+    pago: { count: 0, receivedCentsSum: 0, spcCostCentsSum: 0 },
+    cortesia: { count: 0, receivedCentsSum: 0, spcCostCentsSum: 0 },
+    cancelada: { count: 0, receivedCentsSum: 0, spcCostCentsSum: 0 },
+  };
+}
+
+export function aggregateConsultationsReportTotals(
+  records: SpcConsultationRecord[],
+): SpcConsultationsReportTotals {
+  const byStatus = emptyStatusTotals();
+  let receivedCentsSum = 0;
+  let spcCostCentsSum = 0;
+
+  for (const record of records) {
+    receivedCentsSum += record.receivedCents;
+    spcCostCentsSum += record.spcCostCents;
+    const bucket = byStatus[record.paymentStatus];
+    bucket.count += 1;
+    bucket.receivedCentsSum += record.receivedCents;
+    bucket.spcCostCentsSum += record.spcCostCents;
+  }
+
+  return {
+    count: records.length,
+    receivedCentsSum,
+    spcCostCentsSum,
+    byStatus,
+  };
+}
+
+export type ReportSpcConsultationsFilters = SpcConsultationsQueryFilters & {
+  from: Date;
+  to: Date;
+};
+
+export async function reportConsultations(
+  tenantId: string,
+  filters: ReportSpcConsultationsFilters,
+): Promise<{ items: SpcConsultationRecord[]; totals: SpcConsultationsReportTotals }> {
+  const rows = await prisma.spcConsultation.findMany({
+    where: buildConsultationsWhere(tenantId, {
+      paymentStatus: filters.paymentStatus,
+      operatorUserId: filters.operatorUserId,
+      productCode: filters.productCode,
+      paymentMethod: filters.paymentMethod,
+      createdFrom: filters.from,
+      createdTo: filters.to,
+    }),
+    orderBy: { createdAt: 'desc' },
+  });
+  const items = rows.map(toRecord);
+  return { items, totals: aggregateConsultationsReportTotals(items) };
 }
 
 export type MarkPaidInput = {

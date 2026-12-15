@@ -17,7 +17,9 @@ import { toConsultationSummary } from '../lib/spc/consultation-api.js';
 import {
   getConsultation,
   listConsultations,
+  reportConsultations,
   type ListSpcConsultationsFilters,
+  type ReportSpcConsultationsFilters,
 } from '../lib/spc/consultations-repository.js';
 import {
   buildConsultationDetailResponse,
@@ -42,7 +44,7 @@ import {
   updateBalconyProduct,
   zodErrorMessage,
 } from '../lib/spc/balcony-products-store.js';
-import type { SpcPaymentStatus } from '../lib/spc/types.js';
+import type { SpcPaymentMethod, SpcPaymentStatus } from '../lib/spc/types.js';
 
 const router = Router();
 
@@ -106,6 +108,52 @@ function parseListConsultationFilters(req: Request): ListSpcConsultationsFilters
       return { error: 'take deve ser entre 1 e 200.' };
     }
     filters.take = n;
+  }
+
+  return filters;
+}
+
+function parseReportConsultationFilters(
+  req: Request,
+): ReportSpcConsultationsFilters | { error: string } {
+  const fromRaw = typeof req.query.from === 'string' ? req.query.from.trim() : '';
+  const toRaw = typeof req.query.to === 'string' ? req.query.to.trim() : '';
+  if (!fromRaw || !toRaw) {
+    return { error: 'from e to são obrigatórios (ISO 8601).' };
+  }
+  const from = new Date(fromRaw);
+  const to = new Date(toRaw);
+  if (Number.isNaN(from.getTime())) return { error: 'from inválido.' };
+  if (Number.isNaN(to.getTime())) return { error: 'to inválido.' };
+  if (from.getTime() > to.getTime()) {
+    return { error: 'from deve ser anterior ou igual a to.' };
+  }
+
+  const filters: ReportSpcConsultationsFilters = { from, to };
+
+  const paymentStatus = req.query.paymentStatus;
+  if (typeof paymentStatus === 'string' && paymentStatus.trim()) {
+    const allowed: SpcPaymentStatus[] = ['pendente', 'pago', 'cortesia', 'cancelada'];
+    if (!allowed.includes(paymentStatus as SpcPaymentStatus)) {
+      return { error: 'paymentStatus inválido.' };
+    }
+    filters.paymentStatus = paymentStatus as SpcPaymentStatus;
+  }
+
+  const paymentMethod = req.query.paymentMethod;
+  if (typeof paymentMethod === 'string' && paymentMethod.trim()) {
+    const allowed: SpcPaymentMethod[] = ['pix', 'dinheiro', 'cartao_maquina'];
+    if (!allowed.includes(paymentMethod as SpcPaymentMethod)) {
+      return { error: 'paymentMethod inválido.' };
+    }
+    filters.paymentMethod = paymentMethod as SpcPaymentMethod;
+  }
+
+  if (typeof req.query.operatorUserId === 'string' && req.query.operatorUserId.trim()) {
+    filters.operatorUserId = req.query.operatorUserId.trim();
+  }
+  if (typeof req.query.productCode === 'string' && req.query.productCode.trim()) {
+    filters.productCode = req.query.productCode.trim();
   }
 
   return filters;
@@ -273,6 +321,23 @@ router.get('/consultations', async (req, res) => {
     res.json({ consultations: records.map(toConsultationSummary) });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro ao listar consultas SPC';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.get('/reports/consultations', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const parsedFilters = parseReportConsultationFilters(req);
+  if ('error' in parsedFilters) {
+    res.status(400).json({ error: parsedFilters.error });
+    return;
+  }
+
+  try {
+    const { items, totals } = await reportConsultations(tenantId, parsedFilters);
+    res.json({ items: items.map(toConsultationSummary), totals });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao gerar relatório de consultas SPC';
     res.status(500).json({ error: message });
   }
 });
