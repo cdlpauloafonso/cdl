@@ -229,3 +229,246 @@ export async function updateSpcBalconyProduct(
   if (!data.product) throw new Error('Resposta inválida ao atualizar produto.');
   return data.product;
 }
+
+export type SpcPaymentStatus = 'pendente' | 'pago' | 'cortesia' | 'cancelada';
+export type SpcPaymentMethod = 'pix' | 'dinheiro' | 'cartao_maquina';
+
+export type SpcSelectedInsumoSnapshot = {
+  codigo: string;
+  nome: string;
+  salePriceCents: number;
+  costCents: number;
+};
+
+export type SpcConsultationSummary = {
+  id: string;
+  tenantId: string;
+  origin: 'balcao' | 'portal_associado';
+  billingMode: 'avulsa' | 'faturada';
+  productCode: string;
+  productNameSnapshot: string;
+  selectedInsumos: SpcSelectedInsumoSnapshot[];
+  consumerType: SpcConsumerType;
+  document: string;
+  consumerName: string | null;
+  protocol: string;
+  protocolFormatted: string;
+  paymentStatus: SpcPaymentStatus;
+  salePriceCents: number;
+  receivedCents: number;
+  paymentMethod: SpcPaymentMethod | null;
+  spcCostCents: number;
+  spcCalledAt: string;
+  spcSuccess: boolean;
+  operatorUserId: string;
+  cashEntryId: string | null;
+  pixExternalId: string | null;
+  pixIdempotencyKey: string | null;
+  settlementStatus: 'na' | 'pending_manual' | 'settled';
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SpcConsultationExecuteInput = {
+  productId: string;
+  consumerType: SpcConsumerType;
+  document: string;
+  selectedInsumoCodigos?: number[];
+};
+
+export type SpcConsultationExecuteResult = {
+  consultation: SpcConsultationSummary;
+  result: unknown;
+};
+
+export type SpcPixChargePublic = {
+  provider: 'asaas' | 'sicoob';
+  externalId: string;
+  amountCents: number;
+  copyPaste: string;
+  encodedImage?: string;
+  expirationDate?: string;
+  idempotencyKey: string;
+};
+
+export type SpcConsultationsListFilters = {
+  paymentStatus?: SpcPaymentStatus;
+  operatorUserId?: string;
+  productCode?: string;
+  createdFrom?: string;
+  createdTo?: string;
+  take?: number;
+};
+
+export type SpcConsultationsReportFilters = {
+  from: string;
+  to: string;
+  paymentStatus?: SpcPaymentStatus;
+  paymentMethod?: SpcPaymentMethod;
+  operatorUserId?: string;
+  productCode?: string;
+};
+
+export type SpcConsultationsStatusTotals = {
+  count: number;
+  receivedCentsSum: number;
+  spcCostCentsSum: number;
+};
+
+export type SpcConsultationsReportTotals = {
+  count: number;
+  receivedCentsSum: number;
+  spcCostCentsSum: number;
+  byStatus: Record<SpcPaymentStatus, SpcConsultationsStatusTotals>;
+};
+
+export type PaySpcConsultationInput = {
+  method: SpcPaymentMethod;
+  receivedCents: number;
+};
+
+function buildQueryString(params: Record<string, string | number | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === '') continue;
+    qs.set(key, String(value));
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : '';
+}
+
+export async function executeSpcConsultation(
+  input: SpcConsultationExecuteInput,
+): Promise<SpcConsultationExecuteResult> {
+  const res = await adminFetch(`${SPC_ADMIN_PREFIX}/consultations`, {
+    method: 'POST',
+    body: JSON.stringify({
+      productId: input.productId,
+      consumerType: input.consumerType,
+      document: input.document.trim(),
+      selectedInsumoCodigos: input.selectedInsumoCodigos ?? [],
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as SpcConsultationExecuteResult & {
+    error?: string;
+    code?: string;
+  };
+  if (!res.ok) throw new Error(data.error ?? `Erro ${res.status}`);
+  if (!data.consultation) throw new Error('Resposta inválida ao executar consulta.');
+  return data;
+}
+
+export async function listSpcConsultations(
+  filters: SpcConsultationsListFilters = {},
+): Promise<SpcConsultationSummary[]> {
+  const qs = buildQueryString({
+    paymentStatus: filters.paymentStatus,
+    operatorUserId: filters.operatorUserId,
+    productCode: filters.productCode,
+    createdFrom: filters.createdFrom,
+    createdTo: filters.createdTo,
+    take: filters.take,
+  });
+  const res = await adminFetch(`${SPC_ADMIN_PREFIX}/consultations${qs}`);
+  if (!res.ok) throw new Error(await parseJsonError(res, `Erro ${res.status}`));
+  const data = (await res.json()) as { consultations?: SpcConsultationSummary[] };
+  return Array.isArray(data.consultations) ? data.consultations : [];
+}
+
+export async function fetchSpcConsultationsReport(
+  filters: SpcConsultationsReportFilters,
+): Promise<{ items: SpcConsultationSummary[]; totals: SpcConsultationsReportTotals }> {
+  const qs = buildQueryString({
+    from: filters.from,
+    to: filters.to,
+    paymentStatus: filters.paymentStatus,
+    paymentMethod: filters.paymentMethod,
+    operatorUserId: filters.operatorUserId,
+    productCode: filters.productCode,
+  });
+  const res = await adminFetch(`${SPC_ADMIN_PREFIX}/reports/consultations${qs}`);
+  if (!res.ok) throw new Error(await parseJsonError(res, `Erro ${res.status}`));
+  const data = (await res.json()) as {
+    items?: SpcConsultationSummary[];
+    totals?: SpcConsultationsReportTotals;
+  };
+  if (!data.totals) throw new Error('Relatório inválido.');
+  return {
+    items: Array.isArray(data.items) ? data.items : [],
+    totals: data.totals,
+  };
+}
+
+export async function createSpcConsultationPix(
+  consultationId: string,
+): Promise<SpcPixChargePublic> {
+  const res = await adminFetch(
+    `${SPC_ADMIN_PREFIX}/consultations/${encodeURIComponent(consultationId)}/pix`,
+    { method: 'POST' },
+  );
+  const data = (await res.json().catch(() => ({}))) as { pix?: SpcPixChargePublic; error?: string };
+  if (!res.ok) throw new Error(data.error ?? `Erro ${res.status}`);
+  if (!data.pix) throw new Error('Resposta PIX inválida.');
+  return data.pix;
+}
+
+export async function paySpcConsultation(
+  consultationId: string,
+  body: PaySpcConsultationInput,
+): Promise<SpcConsultationSummary> {
+  const res = await adminFetch(
+    `${SPC_ADMIN_PREFIX}/consultations/${encodeURIComponent(consultationId)}/pay`,
+    { method: 'POST', body: JSON.stringify(body) },
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    consultation?: SpcConsultationSummary;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error ?? `Erro ${res.status}`);
+  if (!data.consultation) throw new Error('Resposta inválida ao registrar pagamento.');
+  return data.consultation;
+}
+
+export async function courtesySpcConsultation(
+  consultationId: string,
+): Promise<SpcConsultationSummary> {
+  const res = await adminFetch(
+    `${SPC_ADMIN_PREFIX}/consultations/${encodeURIComponent(consultationId)}/courtesy`,
+    { method: 'POST' },
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    consultation?: SpcConsultationSummary;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error ?? `Erro ${res.status}`);
+  if (!data.consultation) throw new Error('Resposta inválida ao registrar cortesia.');
+  return data.consultation;
+}
+
+export async function cancelSpcConsultation(
+  consultationId: string,
+): Promise<SpcConsultationSummary> {
+  const res = await adminFetch(
+    `${SPC_ADMIN_PREFIX}/consultations/${encodeURIComponent(consultationId)}/cancel`,
+    { method: 'POST' },
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    consultation?: SpcConsultationSummary;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error ?? `Erro ${res.status}`);
+  if (!data.consultation) throw new Error('Resposta inválida ao cancelar.');
+  return data.consultation;
+}
+
+/** Máscara CPF/CNPJ para exibição em listas (LGPD). */
+export function maskSpcDocument(digits: string, consumerType: SpcConsumerType): string {
+  const d = digits.replace(/\D/g, '');
+  if (consumerType === 'F' && d.length === 11) {
+    return `***.***.***-${d.slice(-2)}`;
+  }
+  if (consumerType === 'J' && d.length === 14) {
+    return `**.***.***/****-${d.slice(-2)}`;
+  }
+  return '—';
+}

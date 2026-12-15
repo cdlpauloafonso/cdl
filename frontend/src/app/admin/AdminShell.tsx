@@ -53,6 +53,14 @@ const adminNav: AdminNavItem[] = [
   },
   { href: '/admin/aniversarios', label: 'Aniversariantes' },
   { href: '/admin/eventos', label: 'Eventos' },
+  {
+    label: 'Consultas SPC',
+    children: [
+      { href: '/admin/consultas-spc', label: 'Nova consulta' },
+      { href: '/admin/consultas-spc/historico', label: 'Histórico' },
+      { href: '/admin/consultas-spc/relatorio', label: 'Relatório' },
+    ],
+  },
   { href: '/admin/beneficios-associados', label: 'Benefícios' },
   { href: '/admin/cdl-paulo-afonso', label: 'CDL Paulo Afonso' },
   { href: '/admin/nossa-cidade', label: 'Nossa cidade' },
