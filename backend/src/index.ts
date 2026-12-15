@@ -25,6 +25,7 @@ import adminAssociates from './routes/admin-associates.js';
 import adminBilling from './routes/admin-billing.js';
 import adminFinance from './routes/admin-finance.js';
 import adminIntegrations from './routes/admin-integrations.js';
+import adminSpc from './routes/spc.js';
 import platformTenants from './routes/platform-tenants.js';
 import publicBilling from './routes/public-billing.js';
 import whatsappBroadcasts from './routes/whatsapp-broadcasts.js';
@@ -70,6 +71,7 @@ app.use('/api/admin/associates', adminAssociates);
 app.use('/api/admin/billing', adminBilling);
 app.use('/api/admin/finance', adminFinance);
 app.use('/api/admin/integrations', adminIntegrations);
+app.use('/api/admin/spc', adminSpc);
 app.use('/api/whatsapp-broadcasts', whatsappBroadcasts);
 app.use('/api/platform', platformTenants);
 // Montado em /api/events para não interceptar /api/asaas/* com authMiddleware global
