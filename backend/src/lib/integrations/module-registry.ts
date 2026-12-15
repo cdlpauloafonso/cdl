@@ -98,7 +98,7 @@ export const INTEGRATION_MODULES: IntegrationModuleDefinition[] = [
     label: 'SPC Brasil',
     category: 'ferramentas',
     description: 'Consulta PF/PJ no balcão (crédito comercial).',
-    implemented: false,
+    implemented: true,
     firestoreDocId: 'spc',
   },
 ];

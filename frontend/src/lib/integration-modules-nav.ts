@@ -49,7 +49,7 @@ export const INTEGRACOES_NAV = {
       id: 'spc',
       label: 'SPC Brasil',
       href: '/admin/configuracoes/integracoes/ferramentas/spc',
-      implemented: false,
+      implemented: true,
     },
   ] as IntegrationNavItem[],
 };
