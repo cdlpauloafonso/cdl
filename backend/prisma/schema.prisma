@@ -269,3 +269,75 @@ model BillingWebhookEvent {
   paymentId   String?
   processedAt DateTime @default(now())
 }
+
+// ---------------------------------------------------------------------------
+// SPC consulta balcão — resumo persistido (payload completo só na resposta HTTP).
+// ---------------------------------------------------------------------------
+
+enum SpcConsultationOrigin {
+  balcao
+  portal_associado
+}
+
+enum SpcBillingMode {
+  avulsa
+  faturada
+}
+
+enum SpcConsumerType {
+  F
+  J
+}
+
+enum SpcConsultationPaymentStatus {
+  pendente
+  pago
+  cortesia
+  cancelada
+}
+
+enum SpcConsultationPaymentMethod {
+  pix
+  dinheiro
+  cartao_maquina
+}
+
+enum SpcSettlementStatus {
+  na
+  pending_manual
+  settled
+}
+
+model SpcConsultation {
+  id                  String                        @id @default(cuid())
+  tenantId            String                        @default("cdl-paulo-afonso")
+  origin              SpcConsultationOrigin         @default(balcao)
+  billingMode         SpcBillingMode                @default(avulsa)
+  productCode         String
+  productNameSnapshot String
+  selectedInsumos     Json                          @default("[]")
+  consumerType        SpcConsumerType
+  document            String
+  consumerName        String?
+  protocol            String
+  protocolFormatted   String
+  paymentStatus       SpcConsultationPaymentStatus  @default(pendente)
+  salePriceCents      Int
+  receivedCents       Int                           @default(0)
+  paymentMethod       SpcConsultationPaymentMethod?
+  spcCostCents        Int
+  spcCalledAt         DateTime
+  spcSuccess          Boolean
+  operatorUserId      String
+  cashEntryId         String?
+  pixExternalId       String?
+  pixIdempotencyKey   String?
+  settlementStatus    SpcSettlementStatus           @default(na)
+  createdAt           DateTime                      @default(now())
+  updatedAt           DateTime                      @updatedAt
+
+  @@index([tenantId, paymentStatus])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, operatorUserId])
+  @@unique([tenantId, pixIdempotencyKey])
+}
