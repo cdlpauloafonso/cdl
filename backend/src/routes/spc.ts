@@ -26,6 +26,13 @@ import {
   ExecuteConsultationError,
 } from '../lib/spc/execute-consultation.js';
 import {
+  cancelConsultationPayment,
+  ConsultationPaymentError,
+  courtesyConsultation,
+  payConsultation,
+  payConsultationBodySchema,
+} from '../lib/spc/consultation-payment.js';
+import {
   balconyProductCreateSchema,
   balconyProductPatchSchema,
   createBalconyProduct,
@@ -265,6 +272,80 @@ router.get('/consultations', async (req, res) => {
     res.json({ consultations: records.map(toConsultationSummary) });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro ao listar consultas SPC';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.post('/consultations/:id/pay', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  if (!id) {
+    res.status(400).json({ error: 'id é obrigatório' });
+    return;
+  }
+
+  const parsed = payConsultationBodySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
+    return;
+  }
+
+  try {
+    const consultation = await payConsultation({
+      tenantId,
+      consultationId: id,
+      body: parsed.data,
+    });
+    res.json({ consultation });
+  } catch (err) {
+    if (err instanceof ConsultationPaymentError) {
+      res.status(err.httpStatus).json({ error: err.message, code: err.code });
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'Erro ao registrar pagamento';
+    const status = message.includes('Firebase Admin') ? 503 : 500;
+    res.status(status).json({ error: message });
+  }
+});
+
+router.post('/consultations/:id/courtesy', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  if (!id) {
+    res.status(400).json({ error: 'id é obrigatório' });
+    return;
+  }
+
+  try {
+    const consultation = await courtesyConsultation({ tenantId, consultationId: id });
+    res.json({ consultation });
+  } catch (err) {
+    if (err instanceof ConsultationPaymentError) {
+      res.status(err.httpStatus).json({ error: err.message, code: err.code });
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'Erro ao registrar cortesia';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.post('/consultations/:id/cancel', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  if (!id) {
+    res.status(400).json({ error: 'id é obrigatório' });
+    return;
+  }
+
+  try {
+    const consultation = await cancelConsultationPayment({ tenantId, consultationId: id });
+    res.json({ consultation });
+  } catch (err) {
+    if (err instanceof ConsultationPaymentError) {
+      res.status(err.httpStatus).json({ error: err.message, code: err.code });
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'Erro ao cancelar consulta';
     res.status(500).json({ error: message });
   }
 });

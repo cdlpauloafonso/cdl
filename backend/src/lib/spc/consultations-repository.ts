@@ -237,6 +237,7 @@ export type MarkPaidInput = {
   paymentMethod: SpcPaymentMethod;
   cashEntryId?: string | null;
   pixExternalId?: string | null;
+  settlementStatus?: 'na' | 'pending_manual' | 'settled';
 };
 
 export async function markPaid(input: MarkPaidInput): Promise<SpcConsultationRecord> {
@@ -268,6 +269,9 @@ export async function markPaid(input: MarkPaidInput): Promise<SpcConsultationRec
       paymentMethod: toPrismaPaymentMethod(input.paymentMethod),
       cashEntryId: input.cashEntryId ?? null,
       pixExternalId: input.pixExternalId ?? existing.pixExternalId,
+      ...(input.settlementStatus !== undefined
+        ? { settlementStatus: input.settlementStatus }
+        : {}),
     },
   });
   return toRecord(row);
@@ -301,6 +305,10 @@ export async function markCourtesy(
       paymentStatus: 'cortesia',
       receivedCents: 0,
       paymentMethod: null,
+      cashEntryId: null,
+      pixExternalId: null,
+      pixIdempotencyKey: null,
+      settlementStatus: 'na',
     },
   });
   return toRecord(row);
@@ -327,6 +335,10 @@ export async function markCancelled(
       paymentStatus: 'cancelada',
       receivedCents: 0,
       paymentMethod: null,
+      cashEntryId: null,
+      pixExternalId: null,
+      pixIdempotencyKey: null,
+      settlementStatus: 'na',
     },
   });
   return toRecord(row);
