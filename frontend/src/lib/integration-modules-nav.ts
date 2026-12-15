@@ -8,7 +8,8 @@ export type IntegrationModuleId =
   | 'caixa'
   | 'resend'
   | 'smtp'
-  | 'comunicachat';
+  | 'comunicachat'
+  | 'spc';
 
 export type IntegrationNavItem = {
   id: IntegrationModuleId;
@@ -23,6 +24,7 @@ export const INTEGRACOES_NAV = {
   ferramentas: '/admin/configuracoes/integracoes/ferramentas',
   email: '/admin/configuracoes/integracoes/ferramentas/email',
   whatsapp: '/admin/configuracoes/integracoes/ferramentas/whatsapp',
+  spc: '/admin/configuracoes/integracoes/ferramentas/spc',
   bancosItems: [
     { id: 'asaas', label: 'Asaas', href: '/admin/configuracoes/integracoes/bancos/asaas', implemented: true },
     { id: 'sicoob', label: 'SICOOB', href: '/admin/configuracoes/integracoes/bancos/sicoob', implemented: false },
@@ -40,6 +42,14 @@ export const INTEGRACOES_NAV = {
       label: 'ComunicaChat',
       href: '/admin/configuracoes/integracoes/ferramentas/whatsapp/comunicachat',
       implemented: true,
+    },
+  ] as IntegrationNavItem[],
+  spcItems: [
+    {
+      id: 'spc',
+      label: 'SPC Brasil',
+      href: '/admin/configuracoes/integracoes/ferramentas/spc',
+      implemented: false,
     },
   ] as IntegrationNavItem[],
 };
@@ -90,6 +100,7 @@ export function buildIntegracoesAdminNavTree(): AdminNavNode {
               ...toNavNodes(INTEGRACOES_NAV.whatsappItems),
             ],
           },
+          ...toNavNodes(INTEGRACOES_NAV.spcItems),
         ],
       },
     ],

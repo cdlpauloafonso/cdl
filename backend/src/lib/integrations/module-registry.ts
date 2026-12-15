@@ -11,7 +11,8 @@ export type IntegrationModuleId =
   | 'caixa'
   | 'resend'
   | 'smtp'
-  | 'comunicachat';
+  | 'comunicachat'
+  | 'spc';
 
 export type IntegrationModuleDefinition = {
   id: IntegrationModuleId;
@@ -91,6 +92,14 @@ export const INTEGRATION_MODULES: IntegrationModuleDefinition[] = [
     description: 'WhatsApp para cobrança e comunicações (bot QR Code).',
     implemented: true,
     firestoreDocId: 'comunicachat',
+  },
+  {
+    id: 'spc',
+    label: 'SPC Brasil',
+    category: 'ferramentas',
+    description: 'Consulta PF/PJ no balcão (crédito comercial).',
+    implemented: false,
+    firestoreDocId: 'spc',
   },
 ];
 
