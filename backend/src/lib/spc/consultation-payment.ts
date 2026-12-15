@@ -7,6 +7,7 @@ import {
   markCancelled,
   markCourtesy,
   markPaid,
+  setConsultationCashEntryId,
   type SpcConsultationRecord,
 } from './consultations-repository.js';
 import { SpcInvalidStatusTransitionError } from './consultation-status.js';
@@ -59,6 +60,7 @@ export type ConsultationPaymentDeps = {
   markCancelled: typeof markCancelled;
   createCashEntry: typeof createCashEntry;
   cancelPix: typeof cancelSpcPixCharge;
+  setCashEntryId: typeof setConsultationCashEntryId;
 };
 
 const defaultDeps: ConsultationPaymentDeps = {
@@ -68,6 +70,7 @@ const defaultDeps: ConsultationPaymentDeps = {
   markCancelled,
   createCashEntry,
   cancelPix: cancelSpcPixCharge,
+  setCashEntryId: setConsultationCashEntryId,
 };
 
 async function cancelOpenPixIfAny(
@@ -94,15 +97,12 @@ function mapPaymentError(err: unknown): never {
   throw new ConsultationPaymentError('PAYMENT_FAILED', message, 500);
 }
 
-async function ensureDinheiroCashEntry(
+async function createDinheiroCashEntry(
   deps: ConsultationPaymentDeps,
   tenantId: string,
   record: SpcConsultationRecord,
   receivedCents: number,
-): Promise<string | null> {
-  if (record.cashEntryId) {
-    return record.cashEntryId;
-  }
+): Promise<string> {
   const entry: CashEntryDoc = await deps.createCashEntry(tenantId, {
     data: formatTodayBrDate(),
     descricao: cashEntryDescription(record),
@@ -133,27 +133,43 @@ export async function payConsultation(
     throw new ConsultationPaymentError('NOT_FOUND', 'Consulta não encontrada.', 404);
   }
 
+  if (record.paymentStatus === 'pago') {
+    return toConsultationSummary(record);
+  }
+  if (record.paymentStatus !== 'pendente') {
+    throw new ConsultationPaymentError(
+      'SPC_INVALID_STATUS_TRANSITION',
+      `Invalid SPC consultation payment status transition: ${record.paymentStatus} → pago`,
+      409,
+    );
+  }
+
   const method = input.body.method;
-  let cashEntryId: string | null = record.cashEntryId;
 
   try {
-    if (method === 'dinheiro') {
-      cashEntryId = await ensureDinheiroCashEntry(
-        deps,
-        input.tenantId,
-        record,
-        input.body.receivedCents,
-      );
+    if (method === 'dinheiro' || method === 'cartao_maquina') {
+      await cancelOpenPixIfAny(deps, input.tenantId, record);
     }
 
-    const updated = await deps.markPaid({
+    let updated = await deps.markPaid({
       tenantId: input.tenantId,
       id: input.consultationId,
       receivedCents: input.body.receivedCents,
       paymentMethod: method,
-      cashEntryId: method === 'dinheiro' ? cashEntryId : null,
+      cashEntryId: method === 'dinheiro' ? record.cashEntryId : null,
       settlementStatus: settlementForMethod(method),
     });
+
+    if (method === 'dinheiro' && !updated.cashEntryId) {
+      const cashEntryId = await createDinheiroCashEntry(
+        deps,
+        input.tenantId,
+        updated,
+        input.body.receivedCents,
+      );
+      updated = await deps.setCashEntryId(input.tenantId, input.consultationId, cashEntryId);
+    }
+
     return toConsultationSummary(updated);
   } catch (err) {
     mapPaymentError(err);

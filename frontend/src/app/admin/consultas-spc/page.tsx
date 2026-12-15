@@ -4,19 +4,14 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SpcBalcaoSubnav, SPC_PAYMENT_STATUS_LABEL } from '@/components/admin/spc/SpcBalcaoSubnav';
 import { API_NOT_CONFIGURED_MESSAGE, isApiConfiguredForClient } from '@/lib/api-base';
+import { SpcPendingPaymentActions } from '@/components/admin/spc/SpcPendingPaymentActions';
 import {
-  cancelSpcConsultation,
-  courtesySpcConsultation,
-  createSpcConsultationPix,
   executeSpcConsultation,
   formatCentsAsBrl,
   listSpcBalconyProducts,
-  parseBrlInputToCents,
-  paySpcConsultation,
   type SpcBalconyProduct,
   type SpcConsultationSummary,
   type SpcConsumerType,
-  type SpcPixChargePublic,
 } from '@/lib/spc-api';
 
 type ConsultationSession = {
@@ -34,9 +29,6 @@ export default function AdminConsultasSpcPage() {
   const [error, setError] = useState<string | null>(null);
   const [executing, setExecuting] = useState(false);
   const [session, setSession] = useState<ConsultationSession | null>(null);
-  const [pixCharge, setPixCharge] = useState<SpcPixChargePublic | null>(null);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [receivedInput, setReceivedInput] = useState('');
 
   const selectedProduct = useMemo(
     () => products.find((p) => p.id === productId) ?? null,
@@ -92,8 +84,6 @@ export default function AdminConsultasSpcPage() {
 
   function resetSession() {
     setSession(null);
-    setPixCharge(null);
-    setReceivedInput('');
     setDocument('');
     setSelectedInsumoCodigos([]);
   }
@@ -111,7 +101,6 @@ export default function AdminConsultasSpcPage() {
     setExecuting(true);
     setError(null);
     setSession(null);
-    setPixCharge(null);
     try {
       const payload = await executeSpcConsultation({
         productId: selectedProduct.id,
@@ -120,7 +109,6 @@ export default function AdminConsultasSpcPage() {
         selectedInsumoCodigos,
       });
       setSession(payload);
-      setReceivedInput(formatCentsAsBrl(payload.consultation.salePriceCents).replace('R$', '').trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha na consulta.');
     } finally {
@@ -128,81 +116,7 @@ export default function AdminConsultasSpcPage() {
     }
   }
 
-  async function refreshConsultation(updated: SpcConsultationSummary) {
-    setSession((prev) => (prev ? { ...prev, consultation: updated } : null));
-  }
-
-  async function handlePix() {
-    if (!session) return;
-    setActionLoading('pix');
-    setError(null);
-    try {
-      const pix = await createSpcConsultationPix(session.consultation.id);
-      setPixCharge(pix);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao gerar PIX.');
-    } finally {
-      setActionLoading(null);
-    }
-  }
-
-  async function handlePay(method: 'dinheiro' | 'cartao_maquina') {
-    if (!session) return;
-    const receivedCents = parseBrlInputToCents(receivedInput);
-    if (receivedCents === null) {
-      setError('Valor recebido inválido.');
-      return;
-    }
-    setActionLoading(method);
-    setError(null);
-    try {
-      const updated = await paySpcConsultation(session.consultation.id, {
-        method,
-        receivedCents,
-      });
-      await refreshConsultation(updated);
-      setPixCharge(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao registrar pagamento.');
-    } finally {
-      setActionLoading(null);
-    }
-  }
-
-  async function handleCourtesy() {
-    if (!session) return;
-    if (!window.confirm('Registrar esta consulta como cortesia?')) return;
-    setActionLoading('courtesy');
-    setError(null);
-    try {
-      const updated = await courtesySpcConsultation(session.consultation.id);
-      await refreshConsultation(updated);
-      setPixCharge(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao registrar cortesia.');
-    } finally {
-      setActionLoading(null);
-    }
-  }
-
-  async function handleCancel() {
-    if (!session) return;
-    if (!window.confirm('Cancelar o pagamento desta consulta?')) return;
-    setActionLoading('cancel');
-    setError(null);
-    try {
-      const updated = await cancelSpcConsultation(session.consultation.id);
-      await refreshConsultation(updated);
-      setPixCharge(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao cancelar.');
-    } finally {
-      setActionLoading(null);
-    }
-  }
-
   const consultation = session?.consultation;
-  const paymentPending = consultation?.paymentStatus === 'pendente';
 
   return (
     <div className="p-6">
@@ -383,91 +297,17 @@ export default function AdminConsultasSpcPage() {
             </div>
           </div>
 
-          {paymentPending && (
+          {consultation?.paymentStatus === 'pendente' && (
             <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-6">
               <h3 className="text-base font-semibold text-gray-900">Pagamento pendente</h3>
-              <p className="mt-1 text-sm text-gray-600">
-                Registre recebimento, gere PIX ou marque cortesia conforme política da instituição.
-              </p>
-
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={actionLoading !== null}
-                  onClick={() => void handlePix()}
-                  className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                >
-                  {actionLoading === 'pix' ? 'Gerando…' : 'Gerar PIX'}
-                </button>
-                <button
-                  type="button"
-                  disabled={actionLoading !== null}
-                  onClick={() => void handleCourtesy()}
-                  className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium disabled:opacity-50"
-                >
-                  Cortesia
-                </button>
-                <button
-                  type="button"
-                  disabled={actionLoading !== null}
-                  onClick={() => void handleCancel()}
-                  className="rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 disabled:opacity-50"
-                >
-                  Cancelar
-                </button>
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-end gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-gray-600" htmlFor="received">
-                    Valor recebido (R$)
-                  </label>
-                  <input
-                    id="received"
-                    className="mt-1 w-36 rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                    value={receivedInput}
-                    onChange={(e) => setReceivedInput(e.target.value)}
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={actionLoading !== null}
-                  onClick={() => void handlePay('dinheiro')}
-                  className="rounded-lg bg-[var(--cdl-blue)] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                >
-                  Dinheiro
-                </button>
-                <button
-                  type="button"
-                  disabled={actionLoading !== null}
-                  onClick={() => void handlePay('cartao_maquina')}
-                  className="rounded-lg bg-gray-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                >
-                  Cartão
-                </button>
-              </div>
-
-              {pixCharge && (
-                <div className="mt-6 rounded-lg border border-emerald-200 bg-white p-4">
-                  <p className="text-sm font-medium text-gray-900">
-                    PIX ({pixCharge.provider}) — {formatCentsAsBrl(pixCharge.amountCents)}
-                  </p>
-                  {pixCharge.encodedImage && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={`data:image/png;base64,${pixCharge.encodedImage}`}
-                      alt="QR Code PIX"
-                      className="mt-3 h-40 w-40"
-                    />
-                  )}
-                  <textarea
-                    readOnly
-                    className="mt-3 w-full rounded border border-gray-200 p-2 font-mono text-xs"
-                    rows={3}
-                    value={pixCharge.copyPaste}
-                  />
-                </div>
-              )}
+              <SpcPendingPaymentActions
+                consultation={consultation}
+                variant="panel"
+                onUpdated={(updated) =>
+                  setSession((prev) => (prev ? { ...prev, consultation: updated } : null))
+                }
+                onError={(msg) => setError(msg || null)}
+              />
             </div>
           )}
         </div>

@@ -7,6 +7,7 @@ import {
   SpcBalcaoSubnav,
 } from '@/components/admin/spc/SpcBalcaoSubnav';
 import { API_NOT_CONFIGURED_MESSAGE, isApiConfiguredForClient } from '@/lib/api-base';
+import { SpcPendingPaymentActions } from '@/components/admin/spc/SpcPendingPaymentActions';
 import {
   formatCentsAsBrl,
   listSpcConsultations,
@@ -28,6 +29,7 @@ export default function AdminConsultasSpcHistoricoPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<'todos' | SpcPaymentStatus>('todos');
+  const [rowActionError, setRowActionError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!isApiConfiguredForClient()) {
@@ -107,18 +109,19 @@ export default function AdminConsultasSpcHistoricoPage() {
               <th className="px-4 py-3">Documento</th>
               <th className="px-4 py-3">Valor</th>
               <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">Ações</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {loading ? (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
+                <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
                   Carregando…
                 </td>
               </tr>
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-gray-500">
+                <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
                   Nenhuma consulta encontrada.
                 </td>
               </tr>
@@ -138,6 +141,20 @@ export default function AdminConsultasSpcHistoricoPage() {
                     <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-800">
                       {SPC_PAYMENT_STATUS_LABEL[row.paymentStatus]}
                     </span>
+                  </td>
+                  <td className="min-w-[280px] px-4 py-3 align-top">
+                    <SpcPendingPaymentActions
+                      consultation={row}
+                      variant="inline"
+                      onUpdated={(updated) => {
+                        setRows((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+                        setRowActionError(null);
+                      }}
+                      onError={(msg) => setRowActionError(msg || null)}
+                    />
+                    {row.paymentStatus === 'pendente' && rowActionError && (
+                      <p className="mt-1 text-xs text-red-700">{rowActionError}</p>
+                    )}
                   </td>
                 </tr>
               ))

@@ -361,6 +361,22 @@ export async function markPaid(input: MarkPaidInput): Promise<SpcConsultationRec
   return toRecord(row);
 }
 
+export async function setConsultationCashEntryId(
+  tenantId: string,
+  id: string,
+  cashEntryId: string,
+): Promise<SpcConsultationRecord> {
+  const existing = await prisma.spcConsultation.findFirst({ where: { id, tenantId } });
+  if (!existing) {
+    throw new Error('SPC consultation not found');
+  }
+  const row = await prisma.spcConsultation.update({
+    where: { id: existing.id },
+    data: { cashEntryId },
+  });
+  return toRecord(row);
+}
+
 export async function markCourtesy(
   tenantId: string,
   id: string,
