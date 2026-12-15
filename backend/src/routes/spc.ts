@@ -13,6 +13,18 @@ import {
   type SpcIntegrationPatch,
 } from '../lib/spc/integration-store.js';
 import { runSpcConsulta, SpcApiError, type SpcConsultaRequestBody } from '../lib/spc/client.js';
+import { toConsultationSummary } from '../lib/spc/consultation-api.js';
+import {
+  getConsultation,
+  listConsultations,
+  type ListSpcConsultationsFilters,
+} from '../lib/spc/consultations-repository.js';
+import {
+  buildConsultationDetailResponse,
+  executeBalconyConsultation,
+  executeConsultationBodySchema,
+  ExecuteConsultationError,
+} from '../lib/spc/execute-consultation.js';
 import {
   balconyProductCreateSchema,
   balconyProductPatchSchema,
@@ -22,6 +34,7 @@ import {
   updateBalconyProduct,
   zodErrorMessage,
 } from '../lib/spc/balcony-products-store.js';
+import type { SpcPaymentStatus } from '../lib/spc/types.js';
 
 const router = Router();
 
@@ -44,6 +57,50 @@ router.use(requireSpcModuleLicensed);
 function adminUpdatedBy(req: Request): string | null {
   const admin = (req as typeof req & { admin?: AdminAuthInfo }).admin;
   return admin?.email ?? admin?.uid ?? null;
+}
+
+function operatorUserId(req: Request): string | null {
+  const admin = (req as typeof req & { admin?: AdminAuthInfo }).admin;
+  return admin?.uid ?? null;
+}
+
+function parseListConsultationFilters(req: Request): ListSpcConsultationsFilters | { error: string } {
+  const filters: ListSpcConsultationsFilters = {};
+
+  const paymentStatus = req.query.paymentStatus;
+  if (typeof paymentStatus === 'string' && paymentStatus.trim()) {
+    const allowed: SpcPaymentStatus[] = ['pendente', 'pago', 'cortesia', 'cancelada'];
+    if (!allowed.includes(paymentStatus as SpcPaymentStatus)) {
+      return { error: 'paymentStatus inválido.' };
+    }
+    filters.paymentStatus = paymentStatus as SpcPaymentStatus;
+  }
+
+  if (typeof req.query.operatorUserId === 'string' && req.query.operatorUserId.trim()) {
+    filters.operatorUserId = req.query.operatorUserId.trim();
+  }
+  if (typeof req.query.productCode === 'string' && req.query.productCode.trim()) {
+    filters.productCode = req.query.productCode.trim();
+  }
+  if (typeof req.query.createdFrom === 'string' && req.query.createdFrom.trim()) {
+    const d = new Date(req.query.createdFrom.trim());
+    if (Number.isNaN(d.getTime())) return { error: 'createdFrom inválido.' };
+    filters.createdFrom = d;
+  }
+  if (typeof req.query.createdTo === 'string' && req.query.createdTo.trim()) {
+    const d = new Date(req.query.createdTo.trim());
+    if (Number.isNaN(d.getTime())) return { error: 'createdTo inválido.' };
+    filters.createdTo = d;
+  }
+  if (typeof req.query.take === 'string' && req.query.take.trim()) {
+    const n = Number.parseInt(req.query.take.trim(), 10);
+    if (!Number.isFinite(n) || n < 1 || n > 200) {
+      return { error: 'take deve ser entre 1 e 200.' };
+    }
+    filters.take = n;
+  }
+
+  return filters;
 }
 
 function normalizeDocumentDigits(raw: string): string {
@@ -160,6 +217,79 @@ router.put('/config', async (req, res) => {
 /**
  * Dispara consulta real na SPC (pode ser cobrada). Body: productCode, document, codigoInsumoOpcional opcional.
  */
+router.post('/consultations', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const operatorId = operatorUserId(req);
+  if (!operatorId) {
+    res.status(401).json({ error: 'Operador não identificado.' });
+    return;
+  }
+
+  const parsed = executeConsultationBodySchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: zodErrorMessage(parsed.error) });
+    return;
+  }
+
+  try {
+    const payload = await executeBalconyConsultation({
+      tenantId,
+      operatorUserId: operatorId,
+      body: parsed.data,
+    });
+    res.status(201).json(payload);
+  } catch (err) {
+    if (err instanceof ExecuteConsultationError) {
+      res.status(err.httpStatus).json({ error: err.message, code: err.code });
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'Erro ao executar consulta SPC';
+    if (message === 'FIREBASE_ADMIN_NOT_CONFIGURED') {
+      res.status(503).json({ error: message });
+      return;
+    }
+    res.status(500).json({ error: message });
+  }
+});
+
+router.get('/consultations', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const parsedFilters = parseListConsultationFilters(req);
+  if ('error' in parsedFilters) {
+    res.status(400).json({ error: parsedFilters.error });
+    return;
+  }
+
+  try {
+    const records = await listConsultations(tenantId, parsedFilters);
+    res.json({ consultations: records.map(toConsultationSummary) });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao listar consultas SPC';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.get('/consultations/:id', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  if (!id) {
+    res.status(400).json({ error: 'id é obrigatório' });
+    return;
+  }
+
+  try {
+    const record = await getConsultation(tenantId, id);
+    if (!record) {
+      res.status(404).json({ error: 'Consulta não encontrada.' });
+      return;
+    }
+    res.json(buildConsultationDetailResponse(record));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao buscar consulta SPC';
+    res.status(500).json({ error: message });
+  }
+});
+
 router.post('/config/test', async (req, res) => {
   const tenantId = resolveTenantId(req);
   const runtime = await getSpcRuntimeConfig(tenantId);

@@ -148,6 +148,24 @@ function sortProducts(a: SpcBalconyProduct, b: SpcBalconyProduct): number {
   return a.productCode.localeCompare(b.productCode, 'pt-BR');
 }
 
+export async function getBalconyProduct(
+  tenantId: string,
+  id: string
+): Promise<SpcBalconyProduct | null> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('FIREBASE_ADMIN_NOT_CONFIGURED');
+
+  const trimmedId = id.trim();
+  if (!trimmedId) return null;
+
+  const snap = await db.collection(COLLECTION).doc(trimmedId).get();
+  if (!snap.exists) return null;
+
+  const product = mapDoc(snap.id, snap.data() ?? {});
+  if (product.tenantId !== tenantId) return null;
+  return product;
+}
+
 export async function listBalconyProducts(
   tenantId: string,
   options?: { activeOnly?: boolean }
