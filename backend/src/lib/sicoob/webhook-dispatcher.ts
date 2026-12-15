@@ -4,6 +4,7 @@ import {
   findChargeByExternalId,
   updatePaymentChargeStatus,
 } from '../../modules/billing/payment-charge-repository.js';
+import { settleSpcConsultationFromSicoobPix } from '../spc/pix-payment.js';
 import type { PixWebhookPayload } from './types.js';
 
 /**
@@ -18,7 +19,10 @@ export async function handleSicoobPixWebhookPayload(payload: PixWebhookPayload):
     if (!entry.txid || !entry.endToEndId) continue;
 
     const charge = await findChargeByExternalId(entry.txid, 'sicoob');
-    if (!charge) continue; // cobrança não emitida por esta plataforma — ignora
+    if (!charge) {
+      await settleSpcConsultationFromSicoobPix(entry);
+      continue;
+    }
 
     const eventId = `sicoob:${entry.endToEndId}`;
     const claimed = await claimBillingWebhookEvent(eventId, {

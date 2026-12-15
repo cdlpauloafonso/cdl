@@ -314,6 +314,48 @@ export async function markCourtesy(
   return toRecord(row);
 }
 
+export async function getConsultationById(id: string): Promise<SpcConsultationRecord | null> {
+  const row = await prisma.spcConsultation.findFirst({ where: { id } });
+  return row ? toRecord(row) : null;
+}
+
+export async function findConsultationByPixExternalId(
+  pixExternalId: string,
+): Promise<SpcConsultationRecord | null> {
+  const row = await prisma.spcConsultation.findFirst({
+    where: { pixExternalId },
+    orderBy: { createdAt: 'desc' },
+  });
+  return row ? toRecord(row) : null;
+}
+
+export type SetConsultationPixChargeInput = {
+  tenantId: string;
+  id: string;
+  pixExternalId: string;
+  pixIdempotencyKey: string;
+};
+
+export async function setConsultationPixCharge(
+  input: SetConsultationPixChargeInput,
+): Promise<SpcConsultationRecord> {
+  const existing = await prisma.spcConsultation.findFirst({
+    where: { id: input.id, tenantId: input.tenantId },
+  });
+  if (!existing) {
+    throw new Error('SPC consultation not found');
+  }
+
+  const row = await prisma.spcConsultation.update({
+    where: { id: existing.id },
+    data: {
+      pixExternalId: input.pixExternalId,
+      pixIdempotencyKey: input.pixIdempotencyKey,
+    },
+  });
+  return toRecord(row);
+}
+
 export async function markCancelled(
   tenantId: string,
   id: string,

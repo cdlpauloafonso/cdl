@@ -64,6 +64,7 @@ export type AsaasWebhookEvent = {
 
 export const ASAAS_INSCRIPTION_REF_PREFIX = 'cdl:inscription:';
 export const ASAAS_BILLING_REF_PREFIX = 'cdl:billing:';
+export const ASAAS_SPC_REF_PREFIX = 'cdl:spc:';
 
 export function buildInscriptionExternalReference(campaignId: string, inscriptionId: string): string {
   return `${ASAAS_INSCRIPTION_REF_PREFIX}${campaignId}:${inscriptionId}`;
@@ -97,4 +98,16 @@ export function parseBillingExternalReference(
     tenantId: rest.slice(0, colon),
     invoiceId: rest.slice(colon + 1),
   };
+}
+
+export function buildSpcExternalReference(consultationId: string): string {
+  return `${ASAAS_SPC_REF_PREFIX}${consultationId}`;
+}
+
+/** `cdl:spc:{consultationId}` — consultationId é globalmente único (UUID). */
+export function parseSpcExternalReference(ref: string | undefined | null): string | null {
+  if (!ref || !ref.startsWith(ASAAS_SPC_REF_PREFIX)) return null;
+  const consultationId = ref.slice(ASAAS_SPC_REF_PREFIX.length).trim();
+  if (!consultationId) return null;
+  return consultationId;
 }

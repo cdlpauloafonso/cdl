@@ -32,6 +32,7 @@ import {
   payConsultation,
   payConsultationBodySchema,
 } from '../lib/spc/consultation-payment.js';
+import { createSpcPixCharge, SpcPixPaymentError } from '../lib/spc/pix-payment.js';
 import {
   balconyProductCreateSchema,
   balconyProductPatchSchema,
@@ -272,6 +273,27 @@ router.get('/consultations', async (req, res) => {
     res.json({ consultations: records.map(toConsultationSummary) });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro ao listar consultas SPC';
+    res.status(500).json({ error: message });
+  }
+});
+
+router.post('/consultations/:id/pix', async (req, res) => {
+  const tenantId = resolveTenantId(req);
+  const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+  if (!id) {
+    res.status(400).json({ error: 'id é obrigatório' });
+    return;
+  }
+
+  try {
+    const pix = await createSpcPixCharge(tenantId, id);
+    res.json({ pix });
+  } catch (err) {
+    if (err instanceof SpcPixPaymentError) {
+      res.status(err.httpStatus).json({ error: err.message, code: err.code });
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'Erro ao gerar cobrança PIX';
     res.status(500).json({ error: message });
   }
 });
