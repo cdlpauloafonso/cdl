@@ -1,8 +1,12 @@
+import { listAssociadosByTenant } from '../associates/repository.js';
+import { matchesAssociateSearch } from './associate-search.js';
 import { listInvoices } from './invoice-repository.js';
+import type { BoletoNotifyScope } from './notice-selection.js';
 
 export type AgingRow = {
   associateId: string;
   associateName: string;
+  associateCnpj?: string;
   invoiceCount: number;
   totalCents: number;
   oldestDueDate: string;
@@ -84,20 +88,63 @@ export function aggregateAging(input: {
   };
 }
 
-export async function buildAging(tenantId: string, asOf?: string): Promise<AgingResult> {
+export async function buildAging(
+  tenantId: string,
+  asOf?: string,
+  filters?: { dueFrom?: string; dueTo?: string; scope?: BoletoNotifyScope; billingPeriod?: string; search?: string },
+): Promise<AgingResult> {
   const day = asOf?.trim() || new Date().toISOString().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
     throw new Error('Data inválida (use YYYY-MM-DD).');
   }
 
-  const [open, overdue] = await Promise.all([
-    listInvoices(tenantId, { status: 'open' }),
-    listInvoices(tenantId, { status: 'overdue' }),
+  const listFilters = {
+    dueFrom: filters?.dueFrom,
+    dueTo: filters?.dueTo,
+    billingPeriod: filters?.billingPeriod,
+  };
+  const [open, overdue, associados] = await Promise.all([
+    listInvoices(tenantId, { status: 'open', ...listFilters }),
+    listInvoices(tenantId, { status: 'overdue', ...listFilters }),
+    listAssociadosByTenant(tenantId),
   ]);
+  const byId = new Map(associados.map((associate) => [associate.id, associate]));
 
-  return aggregateAging({
+  const scope = filters?.scope ?? 'open';
+  const invoices = [...open, ...overdue].filter((inv) => {
+    const associate = byId.get(inv.associateId);
+    if (
+      !matchesAssociateSearch(filters?.search, {
+        names: [
+          inv.associateName,
+          associate?.nome,
+          associate?.empresa,
+          associate?.razao_social,
+          associate?.nome_fantasia,
+        ],
+        cnpj: associate?.cnpj,
+      })
+    ) {
+      return false;
+    }
+    switch (scope) {
+      case 'overdue':
+        return inv.dueDate < day;
+      case 'upcoming':
+        return inv.dueDate >= day;
+      case 'both':
+      case 'open':
+        return true;
+      default: {
+        const exhaustive: never = scope;
+        return exhaustive;
+      }
+    }
+  });
+
+  const aging = aggregateAging({
     asOf: day,
-    invoices: [...open, ...overdue].map((inv) => ({
+    invoices: invoices.map((inv) => ({
       associateId: inv.associateId,
       associateName: inv.associateName ?? undefined,
       amountCents: inv.amountCents,
@@ -105,4 +152,12 @@ export async function buildAging(tenantId: string, asOf?: string): Promise<Aging
       status: inv.status,
     })),
   });
+
+  return {
+    ...aging,
+    rows: aging.rows.map((row) => ({
+      ...row,
+      associateCnpj: byId.get(row.associateId)?.cnpj || undefined,
+    })),
+  };
 }

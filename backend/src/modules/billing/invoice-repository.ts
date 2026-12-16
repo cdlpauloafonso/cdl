@@ -66,17 +66,29 @@ export async function listInvoices(
     status?: MembershipInvoiceStatus;
     billingPeriod?: string;
     membershipId?: string;
+    dueFrom?: string;
+    dueTo?: string;
   },
 ): Promise<MembershipInvoiceRecord[]> {
   await markInvoiceOverdue(tenantId);
   const period = filters?.billingPeriod;
   const month = period ? dueMonthBounds(period) : null;
+  const dueFrom = filters?.dueFrom;
+  const dueTo = filters?.dueTo;
   const rows = await prisma.membershipInvoice.findMany({
     where: {
       tenantId,
       ...(filters?.associateId ? { associateId: filters.associateId } : {}),
       ...(filters?.status ? { status: filters.status } : {}),
       ...(filters?.membershipId ? { membershipId: filters.membershipId } : {}),
+      ...(dueFrom || dueTo
+        ? {
+            dueDate: {
+              ...(dueFrom ? { gte: parseDateOnly(dueFrom) } : {}),
+              ...(dueTo ? { lte: parseDateOnly(dueTo) } : {}),
+            },
+          }
+        : {}),
       ...(period
         ? month
           ? { OR: [{ billingPeriod: period }, { dueDate: { gte: month.gte, lt: month.lt } }] }

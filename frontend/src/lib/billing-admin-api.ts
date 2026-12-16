@@ -23,6 +23,7 @@ export type MembershipInvoice = {
   membershipId: string;
   associateId: string;
   associateName?: string;
+  associateCnpj?: string;
   billingPeriod: string;
   amountCents: number;
   dueDate: string;
@@ -67,11 +68,17 @@ export async function listInvoicesForAdmin(filters?: {
   status?: MembershipInvoiceStatus;
   associateId?: string;
   billingPeriod?: string;
+  dueFrom?: string;
+  dueTo?: string;
+  search?: string;
 }): Promise<MembershipInvoice[]> {
   const params = new URLSearchParams();
   if (filters?.status) params.set('status', filters.status);
   if (filters?.associateId) params.set('associateId', filters.associateId);
   if (filters?.billingPeriod) params.set('billingPeriod', filters.billingPeriod);
+  if (filters?.dueFrom) params.set('dueFrom', filters.dueFrom);
+  if (filters?.dueTo) params.set('dueTo', filters.dueTo);
+  if (filters?.search) params.set('search', filters.search);
   const qs = params.toString();
   const res = await adminFetch(`/api/admin/billing/invoices${qs ? `?${qs}` : ''}`);
   const body = (await res.json().catch(() => ({}))) as { invoices?: MembershipInvoice[]; error?: string };
@@ -264,7 +271,17 @@ export async function getInvoiceCollectionsTimeline(
   return body.timeline ?? [];
 }
 
-export type BoletoNotifyScope = 'overdue' | 'upcoming' | 'both';
+export type BoletoNotifyScope = 'overdue' | 'upcoming' | 'both' | 'open';
+
+export type NoticeSendInput = {
+  scope: BoletoNotifyScope;
+  upcomingDays?: number;
+  dueFrom?: string;
+  dueTo?: string;
+  billingPeriod?: string;
+  invoiceIds?: string[];
+  associateIds?: string[];
+};
 
 export async function getAssociateCobrancasLink(associateId: string): Promise<string> {
   const res = await adminFetch(`/api/admin/billing/associates/${encodeURIComponent(associateId)}/cobrancas-link`);
@@ -288,10 +305,9 @@ export async function sendInvoiceWhatsAppViaAdminApi(invoiceId: string): Promise
   if (!res.ok) throw new Error(body.error ?? `Erro ao enviar WhatsApp (${res.status}).`);
 }
 
-export async function sendOverdueEmailsViaAdminApi(input: {
-  scope: BoletoNotifyScope;
-  upcomingDays?: number;
-}): Promise<{ sent: number; skipped: number; failed: number; errors: string[] }> {
+export async function sendOverdueEmailsViaAdminApi(
+  input: NoticeSendInput,
+): Promise<{ sent: number; skipped: number; failed: number; errors: string[] }> {
   const res = await adminFetch('/api/admin/billing/invoices/notify-email', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -312,10 +328,9 @@ export async function sendOverdueEmailsViaAdminApi(input: {
   };
 }
 
-export async function enqueueInvoiceWhatsAppViaAdminApi(input: {
-  scope: BoletoNotifyScope;
-  upcomingDays?: number;
-}): Promise<{ broadcastId: string; queued: number; skipped: number }> {
+export async function enqueueInvoiceWhatsAppViaAdminApi(
+  input: NoticeSendInput,
+): Promise<{ broadcastId: string; queued: number; skipped: number }> {
   const res = await adminFetch('/api/admin/billing/invoices/notify-whatsapp', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -364,6 +379,7 @@ export async function fetchBillingPreview(billingPeriod?: string): Promise<Billi
 export type AgingRow = {
   associateId: string;
   associateName: string;
+  associateCnpj?: string;
   invoiceCount: number;
   totalCents: number;
   oldestDueDate: string;
@@ -377,9 +393,17 @@ export type AgingResult = {
   associateCount: number;
 };
 
-export async function fetchBillingAging(asOf?: string): Promise<AgingResult> {
+export async function fetchBillingAging(
+  asOf?: string,
+  filters?: { dueFrom?: string; dueTo?: string; scope?: BoletoNotifyScope; billingPeriod?: string; search?: string },
+): Promise<AgingResult> {
   const params = new URLSearchParams();
   if (asOf?.trim()) params.set('asOf', asOf.trim());
+  if (filters?.dueFrom) params.set('dueFrom', filters.dueFrom);
+  if (filters?.dueTo) params.set('dueTo', filters.dueTo);
+  if (filters?.scope) params.set('scope', filters.scope);
+  if (filters?.billingPeriod) params.set('billingPeriod', filters.billingPeriod);
+  if (filters?.search) params.set('search', filters.search);
   const qs = params.toString();
   const res = await adminFetch(`/api/admin/billing/aging${qs ? `?${qs}` : ''}`);
   const body = (await res.json().catch(() => ({}))) as { aging?: AgingResult; error?: string };

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { requireAdminAuth } from '../lib/admin-auth.js';
 import { getAdminFirestore } from '../lib/firebase-admin.js';
 import { resolveTenantId } from '../lib/tenant.js';
-import { getAssociadoById } from '../modules/associates/repository.js';
+import { getAssociadoById, listAssociadosByTenant } from '../modules/associates/repository.js';
 import {
   createMembership,
   getMembershipById,
@@ -30,7 +30,10 @@ import {
   sendInvoiceNoticeEmails,
   sendInvoiceWhatsApp,
   type BoletoNotifyScope,
+  type NoticeSelection,
 } from '../modules/billing/boleto-delivery.js';
+import { isIsoDate } from '../modules/billing/notice-selection.js';
+import { isBillingPeriod, matchesAssociateSearch } from '../modules/billing/associate-search.js';
 import { associateCobrancaUrl } from '../modules/billing/associate-cobrancas.js';
 import { getCollectionRule, saveCollectionRule } from '../modules/collections/collection-rule-repository.js';
 import { listTimelineForInvoice } from '../modules/collections/timeline-repository.js';
@@ -63,14 +66,49 @@ router.get('/invoices', async (req, res) => {
   const associateId = String(req.query.associateId ?? '').trim() || undefined;
   const billingPeriod = String(req.query.billingPeriod ?? '').trim() || undefined;
   const membershipId = String(req.query.membershipId ?? '').trim() || undefined;
+  const dueFrom = String(req.query.dueFrom ?? '').trim() || undefined;
+  const dueTo = String(req.query.dueTo ?? '').trim() || undefined;
+  const search = String(req.query.search ?? '').trim() || undefined;
+  if ((dueFrom && !isIsoDate(dueFrom)) || (dueTo && !isIsoDate(dueTo))) {
+    res.status(400).json({ error: 'Período inválido (use YYYY-MM-DD).' });
+    return;
+  }
+  if (billingPeriod && !isBillingPeriod(billingPeriod)) {
+    res.status(400).json({ error: 'Competência inválida (use YYYY-MM).' });
+    return;
+  }
 
   try {
-    const invoices = await listInvoices(tenantId, {
-      status,
-      associateId,
-      billingPeriod,
-      membershipId,
-    });
+    const [listed, associados] = await Promise.all([
+      listInvoices(tenantId, {
+        status,
+        associateId,
+        billingPeriod,
+        membershipId,
+        dueFrom,
+        dueTo,
+      }),
+      listAssociadosByTenant(tenantId),
+    ]);
+    const byId = new Map(associados.map((associate) => [associate.id, associate]));
+    const invoices = listed
+      .filter((invoice) => {
+        const associate = byId.get(invoice.associateId);
+        return matchesAssociateSearch(search, {
+          names: [
+            invoice.associateName,
+            associate?.nome,
+            associate?.empresa,
+            associate?.razao_social,
+            associate?.nome_fantasia,
+          ],
+          cnpj: associate?.cnpj,
+        });
+      })
+      .map((invoice) => ({
+        ...invoice,
+        associateCnpj: byId.get(invoice.associateId)?.cnpj || undefined,
+      }));
     res.json({ tenantId, invoices, total: invoices.length });
   } catch (err) {
     console.error('[admin-billing] list invoices', err);
@@ -161,8 +199,34 @@ function deliveryErrorStatus(err: unknown): { status: number; error: string } {
 }
 
 function parseNotifyScope(value: unknown): BoletoNotifyScope {
-  if (value === 'upcoming' || value === 'both' || value === 'overdue') return value;
+  if (value === 'upcoming' || value === 'both' || value === 'overdue' || value === 'open') return value;
   return 'overdue';
+}
+
+function parseIdList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.map((item) => String(item).trim()).filter(Boolean);
+}
+
+function parseNoticeSelection(body: Record<string, unknown> | undefined): NoticeSelection | { error: string } {
+  const dueFrom = String(body?.dueFrom ?? '').trim() || undefined;
+  const dueTo = String(body?.dueTo ?? '').trim() || undefined;
+  if ((dueFrom && !isIsoDate(dueFrom)) || (dueTo && !isIsoDate(dueTo))) {
+    return { error: 'Período inválido (use YYYY-MM-DD).' };
+  }
+  const billingPeriod = String(body?.billingPeriod ?? '').trim() || undefined;
+  if (billingPeriod && !isBillingPeriod(billingPeriod)) {
+    return { error: 'Competência inválida (use YYYY-MM).' };
+  }
+  return {
+    scope: parseNotifyScope(body?.scope),
+    upcomingDays: Math.min(90, Math.max(1, Number(body?.upcomingDays) || 7)),
+    dueFrom,
+    dueTo,
+    billingPeriod,
+    invoiceIds: parseIdList(body?.invoiceIds),
+    associateIds: parseIdList(body?.associateIds),
+  };
 }
 
 /** PDF oficial do boleto (segunda via Sicoob) para imprimir. */
@@ -197,10 +261,13 @@ router.post('/invoices/:invoiceId/send-whatsapp', async (req, res) => {
 router.post('/invoices/notify-email', async (req, res) => {
   if (!requireDb(res)) return;
   const tenantId = resolveTenantId(req);
-  const scope = parseNotifyScope(req.body?.scope);
-  const upcomingDays = Math.min(90, Math.max(1, Number(req.body?.upcomingDays) || 7));
+  const selection = parseNoticeSelection(req.body as Record<string, unknown> | undefined);
+  if ('error' in selection) {
+    res.status(400).json(selection);
+    return;
+  }
   try {
-    const result = await sendInvoiceNoticeEmails(tenantId, scope, upcomingDays);
+    const result = await sendInvoiceNoticeEmails(tenantId, selection);
     res.json(result);
   } catch (err) {
     const mapped = deliveryErrorStatus(err);
@@ -213,10 +280,13 @@ router.post('/invoices/notify-whatsapp', async (req, res) => {
   if (!requireDb(res)) return;
   const tenantId = resolveTenantId(req);
   const admin = getAdmin(req);
-  const scope = parseNotifyScope(req.body?.scope);
-  const upcomingDays = Math.min(90, Math.max(1, Number(req.body?.upcomingDays) || 7));
+  const selection = parseNoticeSelection(req.body as Record<string, unknown> | undefined);
+  if ('error' in selection) {
+    res.status(400).json(selection);
+    return;
+  }
   try {
-    const result = await enqueueInvoiceWhatsApp(tenantId, scope, upcomingDays, admin?.email ?? admin?.uid ?? 'admin');
+    const result = await enqueueInvoiceWhatsApp(tenantId, selection, admin?.email ?? admin?.uid ?? 'admin');
     res.json(result);
   } catch (err) {
     const mapped = deliveryErrorStatus(err);
@@ -544,8 +614,21 @@ router.get('/aging', async (req, res) => {
   if (!requireDb(res)) return;
   const tenantId = resolveTenantId(req);
   const asOf = String(req.query.asOf ?? '').trim() || undefined;
+  const dueFrom = String(req.query.dueFrom ?? '').trim() || undefined;
+  const dueTo = String(req.query.dueTo ?? '').trim() || undefined;
+  const scope = parseNotifyScope(req.query.scope ?? 'open');
+  const billingPeriod = String(req.query.billingPeriod ?? '').trim() || undefined;
+  const search = String(req.query.search ?? '').trim() || undefined;
+  if ((dueFrom && !isIsoDate(dueFrom)) || (dueTo && !isIsoDate(dueTo))) {
+    res.status(400).json({ error: 'Período inválido (use YYYY-MM-DD).' });
+    return;
+  }
+  if (billingPeriod && !isBillingPeriod(billingPeriod)) {
+    res.status(400).json({ error: 'Competência inválida (use YYYY-MM).' });
+    return;
+  }
   try {
-    const aging = await buildAging(tenantId, asOf);
+    const aging = await buildAging(tenantId, asOf, { dueFrom, dueTo, scope, billingPeriod, search });
     res.json({ tenantId, aging });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Erro ao montar aging.';

@@ -12,8 +12,9 @@ import { normalizeBrazilWhatsAppId } from '../collections/collection-whatsapp.js
 import { createBroadcast, setBroadcastAudience, setBroadcastNextEligible, setBroadcastStatus } from '../whatsapp-broadcasts/broadcast-repository.js';
 import { replaceBroadcastRecipients } from '../whatsapp-broadcasts/recipient-repository.js';
 import { associateCobrancaUrl } from './associate-cobrancas.js';
+import { selectNoticeInvoices, type BoletoNotifyScope, type NoticeSelection } from './notice-selection.js';
 
-export type BoletoNotifyScope = 'overdue' | 'upcoming' | 'both';
+export type { BoletoNotifyScope, NoticeSelection };
 
 const OPEN_STATUSES = new Set(['open', 'overdue']);
 const WHATSAPP_TEXT = [
@@ -31,31 +32,10 @@ function todayInBrazil(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 }
 
-function addDays(iso: string, days: number): string {
-  const date = new Date(`${iso}T00:00:00.000Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
 function formatBrDate(iso: string): string {
   const [year, month, day] = iso.slice(0, 10).split('-');
   if (!year || !month || !day) return iso;
   return `${day}/${month}/${year}`;
-}
-
-function matchesScope(dueDate: string, scope: BoletoNotifyScope, today: string, until: string): boolean {
-  switch (scope) {
-    case 'overdue':
-      return dueDate < today;
-    case 'upcoming':
-      return dueDate >= today && dueDate <= until;
-    case 'both':
-      return dueDate <= until;
-    default: {
-      const exhaustive: never = scope;
-      return exhaustive;
-    }
-  }
 }
 
 function looksLikePdf(value: string | null | undefined): boolean {
@@ -206,15 +186,10 @@ type NoticeRow = {
   situacao: 'em atraso' | 'a vencer';
 };
 
-async function selectNoticeRows(
-  tenantId: string,
-  scope: BoletoNotifyScope,
-  upcomingDays: number,
-): Promise<NoticeRow[]> {
+async function selectNoticeRows(tenantId: string, selection: NoticeSelection): Promise<NoticeRow[]> {
   const today = todayInBrazil();
-  const until = addDays(today, upcomingDays);
   const invoices = await listInvoices(tenantId);
-  const open = invoices.filter((invoice) => OPEN_STATUSES.has(invoice.status) && matchesScope(invoice.dueDate, scope, today, until));
+  const open = selectNoticeInvoices(invoices, selection, today);
   const charges = await chargesByInvoice(tenantId, open.map((invoice) => invoice.id));
 
   return open.map((invoice) => {
@@ -278,10 +253,10 @@ function emailHtml(nome: string, rows: NoticeRow[], link: string): string {
 
 export async function sendInvoiceNoticeEmails(
   tenantId: string,
-  scope: BoletoNotifyScope,
-  upcomingDays: number,
+  selection: NoticeSelection,
 ): Promise<{ sent: number; skipped: number; failed: number; errors: string[] }> {
-  const rows = await selectNoticeRows(tenantId, scope, upcomingDays);
+  const rows = await selectNoticeRows(tenantId, selection);
+  if (rows.length === 0) throw new Error('Nenhum título selecionado para envio.');
   const associados = await listAssociadosByTenant(tenantId);
   const byId = new Map(associados.map((associate) => [associate.id, associate]));
   const grouped = new Map<string, NoticeRow[]>();
@@ -328,11 +303,11 @@ export async function sendInvoiceNoticeEmails(
 
 export async function enqueueInvoiceWhatsApp(
   tenantId: string,
-  scope: BoletoNotifyScope,
-  upcomingDays: number,
+  selection: NoticeSelection,
   createdBy: string,
 ): Promise<{ broadcastId: string; queued: number; skipped: number }> {
-  const rows = await selectNoticeRows(tenantId, scope, upcomingDays);
+  const rows = await selectNoticeRows(tenantId, selection);
+  if (rows.length === 0) throw new Error('Nenhum título selecionado para envio.');
   const associados = await listAssociadosByTenant(tenantId);
   const byId = new Map(associados.map((associate) => [associate.id, associate]));
 
@@ -380,7 +355,22 @@ export async function enqueueInvoiceWhatsApp(
   const cfg = await getComunicaChatEffectiveConfig(tenantId);
   if (!cfg.enabled || !cfg.providerReady) throw new Error('ComunicaChat não configurado ou desativado.');
 
-  const scopeLabel = scope === 'overdue' ? 'vencidos' : scope === 'upcoming' ? 'a vencer' : 'vencidos e a vencer';
+  const scopeLabel = (() => {
+    switch (selection.scope) {
+      case 'overdue':
+        return 'vencidos';
+      case 'upcoming':
+        return 'a vencer';
+      case 'open':
+        return 'em aberto';
+      case 'both':
+        return 'vencidos e a vencer';
+      default: {
+        const exhaustive: never = selection.scope;
+        return exhaustive;
+      }
+    }
+  })();
   const broadcast = await createBroadcast({
     tenantId,
     name: `Cobrança ${scopeLabel} ${todayInBrazil()}`,

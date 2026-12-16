@@ -44,6 +44,41 @@ function currentPeriod(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function todayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function addDaysIso(iso: string, days: number): string {
+  const date = new Date(`${iso}T12:00:00`);
+  date.setDate(date.getDate() + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function invoiceSelectable(
+  invoice: MembershipInvoice,
+  scope: BoletoNotifyScope,
+  upcomingDays: number,
+  today: string,
+): boolean {
+  if (invoice.status !== 'open' && invoice.status !== 'overdue') return false;
+  const until = addDaysIso(today, upcomingDays);
+  switch (scope) {
+    case 'overdue':
+      return invoice.dueDate < today;
+    case 'upcoming':
+      return invoice.dueDate >= today && invoice.dueDate <= until;
+    case 'both':
+      return invoice.dueDate <= until;
+    case 'open':
+      return true;
+    default: {
+      const exhaustive: never = scope;
+      return exhaustive;
+    }
+  }
+}
+
 const PREVIEW_LABELS: Record<PreviewBucket, string> = {
   not_invoiced: 'Não faturada',
   open: 'Aberta',
@@ -60,6 +95,11 @@ export default function AdminBillingInvoicesPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'todos' | MembershipInvoiceStatus>('todos');
   const [periodFilter, setPeriodFilter] = useState('');
+  const [dueFrom, setDueFrom] = useState('');
+  const [dueTo, setDueTo] = useState('');
+  const [search, setSearch] = useState('');
+  const [searchApplied, setSearchApplied] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [previewPeriod, setPreviewPeriod] = useState(currentPeriod);
   const [preview, setPreview] = useState<BillingPreviewResult | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
@@ -74,7 +114,8 @@ export default function AdminBillingInvoicesPage() {
   const [runningCollections, setRunningCollections] = useState(false);
   const [notifyScope, setNotifyScope] = useState<BoletoNotifyScope>('overdue');
   const [upcomingDays, setUpcomingDays] = useState(7);
-  const [notifying, setNotifying] = useState<'email' | 'whatsapp' | null>(null);
+  const [notifyChannel, setNotifyChannel] = useState<'email' | 'whatsapp' | 'both'>('whatsapp');
+  const [notifying, setNotifying] = useState<'email' | 'whatsapp' | 'both' | null>(null);
   const [timelineInvoiceId, setTimelineInvoiceId] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<CollectionTimelineEntry[]>([]);
   const [loadingTimeline, setLoadingTimeline] = useState(false);
@@ -91,14 +132,27 @@ export default function AdminBillingInvoicesPage() {
       const data = await listInvoicesForAdmin({
         status: statusFilter === 'todos' ? undefined : statusFilter,
         billingPeriod: periodFilter.trim() || undefined,
+        dueFrom: dueFrom.trim() || undefined,
+        dueTo: dueTo.trim() || undefined,
+        search: searchApplied || undefined,
       });
       setInvoices(data);
+      const today = todayIso();
+      const allowed = new Set(
+        data.filter((invoice) => invoiceSelectable(invoice, notifyScope, upcomingDays, today)).map((invoice) => invoice.id),
+      );
+      setSelectedIds((current) => current.filter((id) => allowed.has(id)));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar faturas.');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, periodFilter]);
+  }, [statusFilter, periodFilter, dueFrom, dueTo, searchApplied, notifyScope, upcomingDays]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearchApplied(search.trim()), 350);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const loadPreview = useCallback(async () => {
     if (!isApiConfiguredForClient()) return;
@@ -130,6 +184,15 @@ export default function AdminBillingInvoicesPage() {
       paidCents: paid.reduce((s, i) => s + i.amountCents, 0),
     };
   }, [invoices]);
+
+  const selectableIds = useMemo(() => {
+    const today = todayIso();
+    return invoices
+      .filter((invoice) => invoiceSelectable(invoice, notifyScope, upcomingDays, today))
+      .map((invoice) => invoice.id);
+  }, [invoices, notifyScope, upcomingDays]);
+
+  const allSelectableChecked = selectableIds.length > 0 && selectableIds.every((id) => selectedIds.includes(id));
 
   const handleGenerate = async () => {
     setGenerating(true);
@@ -196,31 +259,41 @@ export default function AdminBillingInvoicesPage() {
     }
   };
 
-  const handleNotifyEmail = async () => {
-    setNotifying('email');
-    setError(null);
-    try {
-      const result = await sendOverdueEmailsViaAdminApi({ scope: notifyScope, upcomingDays });
-      const extra = result.errors.length > 0 ? ` ${result.errors.join(' | ')}` : '';
-      alert(`E-mail: ${result.sent} enviado(s), ${result.skipped} sem e-mail, ${result.failed} falha(s).${extra}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao enviar e-mails.');
-    } finally {
-      setNotifying(null);
-    }
-  };
+  const noticePayload = () => ({
+    scope: notifyScope,
+    upcomingDays,
+    dueFrom: dueFrom.trim() || undefined,
+    dueTo: dueTo.trim() || undefined,
+    billingPeriod: periodFilter.trim() || undefined,
+    invoiceIds: selectedIds,
+  });
 
-  const handleNotifyWhatsApp = async () => {
-    setNotifying('whatsapp');
+  const handleNotify = async () => {
+    if (selectedIds.length === 0) {
+      setError('Selecione ao menos um título para enviar.');
+      return;
+    }
+    setNotifying(notifyChannel);
     setError(null);
     try {
-      const result = await enqueueInvoiceWhatsAppViaAdminApi({ scope: notifyScope, upcomingDays });
-      alert(
-        `Fila WhatsApp criada para ${result.queued} associado(s), com os títulos agrupados num link. ${result.skipped} ficaram de fora (sem telefone ou opt-out). O envio segue em Comunicação → WhatsApp.`,
-      );
-      window.location.assign(`/admin/comunicacao/whatsapp/detalhe?id=${encodeURIComponent(result.broadcastId)}`);
+      const payload = noticePayload();
+      let emailNote = '';
+      if (notifyChannel === 'email' || notifyChannel === 'both') {
+        const result = await sendOverdueEmailsViaAdminApi(payload);
+        const extra = result.errors.length > 0 ? ` ${result.errors.join(' | ')}` : '';
+        emailNote = `E-mail: ${result.sent} enviado(s), ${result.skipped} sem e-mail, ${result.failed} falha(s).${extra}`;
+      }
+      if (notifyChannel === 'whatsapp' || notifyChannel === 'both') {
+        const result = await enqueueInvoiceWhatsAppViaAdminApi(payload);
+        alert(
+          `${emailNote ? `${emailNote} ` : ''}Fila WhatsApp criada para ${result.queued} associado(s), com os títulos agrupados num link. ${result.skipped} ficaram de fora (sem telefone ou opt-out). O envio segue em Comunicação → WhatsApp.`,
+        );
+        window.location.assign(`/admin/comunicacao/whatsapp/detalhe?id=${encodeURIComponent(result.broadcastId)}`);
+        return;
+      }
+      alert(emailNote);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao criar a fila de WhatsApp.');
+      setError(err instanceof Error ? err.message : 'Erro ao enviar as cobranças.');
     } finally {
       setNotifying(null);
     }
@@ -355,9 +428,10 @@ export default function AdminBillingInvoicesPage() {
             <option value="overdue">Vencidos</option>
             <option value="upcoming">A vencer</option>
             <option value="both">Vencidos e a vencer</option>
+            <option value="open">Todos em aberto</option>
           </select>
         </label>
-        {notifyScope !== 'overdue' && (
+        {notifyScope !== 'overdue' && notifyScope !== 'open' && (
           <label className="text-sm text-gray-700">
             Dias à frente
             <input
@@ -370,29 +444,59 @@ export default function AdminBillingInvoicesPage() {
             />
           </label>
         )}
+        <fieldset className="text-sm text-gray-700">
+          <legend className="mb-1">Canal</legend>
+          <div className="flex flex-wrap gap-3 rounded-lg border border-gray-300 px-3 py-2">
+            <label className="flex items-center gap-1">
+              <input
+                type="radio"
+                name="notify-channel"
+                checked={notifyChannel === 'whatsapp'}
+                onChange={() => setNotifyChannel('whatsapp')}
+              />
+              WhatsApp
+            </label>
+            <label className="flex items-center gap-1">
+              <input
+                type="radio"
+                name="notify-channel"
+                checked={notifyChannel === 'email'}
+                onChange={() => setNotifyChannel('email')}
+              />
+              E-mail
+            </label>
+            <label className="flex items-center gap-1">
+              <input
+                type="radio"
+                name="notify-channel"
+                checked={notifyChannel === 'both'}
+                onChange={() => setNotifyChannel('both')}
+              />
+              Ambos
+            </label>
+          </div>
+        </fieldset>
         <button
           type="button"
-          onClick={() => void handleNotifyEmail()}
-          disabled={notifying !== null || !isApiConfiguredForClient()}
-          className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
-        >
-          {notifying === 'email' ? 'Enviando e-mail…' : 'Enviar por e-mail'}
-        </button>
-        <button
-          type="button"
-          onClick={() => void handleNotifyWhatsApp()}
-          disabled={notifying !== null || !isApiConfiguredForClient()}
+          onClick={() => void handleNotify()}
+          disabled={notifying !== null || selectedIds.length === 0 || !isApiConfiguredForClient()}
           className="rounded-lg border border-emerald-300 px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
         >
-          {notifying === 'whatsapp' ? 'Criando fila…' : 'Fila WhatsApp'}
+          {notifying === 'email'
+            ? 'Enviando e-mail…'
+            : notifying === 'whatsapp'
+              ? 'Criando fila…'
+              : notifying === 'both'
+                ? 'Enviando…'
+                : `Enviar ${selectedIds.length} selecionado(s)`}
         </button>
         <p className="max-w-md text-xs text-gray-500">
-          Abrir títulos junta os boletos do associado numa página em retrato, com QR Code Pix grande.
-          E-mail e fila de WhatsApp mandam esse link, um associado por mensagem.
+          Filtre o período, marque todos do filtro ou só alguns títulos. E-mail e fila de WhatsApp
+          mandam o link de cobrança, um associado por mensagem.
         </p>
       </div>
 
-      <div className="mb-6 flex flex-wrap gap-3">
+      <div className="mb-6 flex flex-wrap items-end gap-3">
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
@@ -404,14 +508,43 @@ export default function AdminBillingInvoicesPage() {
           <option value="paid">Pagas</option>
           <option value="cancelled">Canceladas</option>
         </select>
-        <input
-          type="month"
-          value={periodFilter}
-          onChange={(e) => setPeriodFilter(e.target.value)}
-          className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
-          aria-label="Mês do vencimento"
-          title="Mês do vencimento"
-        />
+        <label className="text-sm text-gray-700">
+          Competência
+          <input
+            type="month"
+            value={periodFilter}
+            onChange={(e) => setPeriodFilter(e.target.value)}
+            className="mt-1 block rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="text-sm text-gray-700">
+          Nome ou CNPJ
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Associado ou CNPJ"
+            className="mt-1 block w-56 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="text-sm text-gray-700">
+          Vencimento de
+          <input
+            type="date"
+            value={dueFrom}
+            onChange={(e) => setDueFrom(e.target.value)}
+            className="mt-1 block rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="text-sm text-gray-700">
+          até
+          <input
+            type="date"
+            value={dueTo}
+            onChange={(e) => setDueTo(e.target.value)}
+            className="mt-1 block rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+        </label>
         <button type="button" onClick={load} className="rounded-lg border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50">
           Atualizar
         </button>
@@ -430,6 +563,16 @@ export default function AdminBillingInvoicesPage() {
           <table className="min-w-full text-left text-sm">
             <thead className="border-b bg-gray-50 text-xs uppercase text-gray-500">
               <tr>
+                <th className="px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={allSelectableChecked}
+                    disabled={selectableIds.length === 0}
+                    onChange={(e) => setSelectedIds(e.target.checked ? selectableIds : [])}
+                    aria-label="Selecionar todos do filtro"
+                    title="Selecionar todos do filtro"
+                  />
+                </th>
                 <th className="px-4 py-3">Competência</th>
                 <th className="px-4 py-3">Associado</th>
                 <th className="px-4 py-3">Vencimento</th>
@@ -439,8 +582,23 @@ export default function AdminBillingInvoicesPage() {
               </tr>
             </thead>
             <tbody className="divide-y">
-              {invoices.map((inv) => (
+              {invoices.map((inv) => {
+                const selectable = selectableIds.includes(inv.id);
+                return (
                 <tr key={inv.id} className="hover:bg-gray-50">
+                  <td className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(inv.id)}
+                      disabled={!selectable}
+                      onChange={(e) =>
+                        setSelectedIds((current) =>
+                          e.target.checked ? [...current, inv.id] : current.filter((id) => id !== inv.id),
+                        )
+                      }
+                      aria-label={`Selecionar título de ${inv.associateName || inv.associateId}`}
+                    />
+                  </td>
                   <td className="px-4 py-3 font-medium">
                     {competenceLabel(inv.billingPeriod, inv.dueDate)}
                     {inv.billingPeriod.startsWith('sicoob-') && (
@@ -456,6 +614,9 @@ export default function AdminBillingInvoicesPage() {
                     >
                       {inv.associateName || inv.associateId}
                     </Link>
+                    {inv.associateCnpj && (
+                      <span className="mt-1 block text-xs text-gray-500">{inv.associateCnpj}</span>
+                    )}
                     <button
                       type="button"
                       className="mt-1 block text-xs font-medium text-emerald-700 hover:underline"
@@ -563,7 +724,8 @@ export default function AdminBillingInvoicesPage() {
                     )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
