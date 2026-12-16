@@ -19,7 +19,8 @@
 - `receivedCents >= spcCostCents` exceto cortesia (`0`); cancelada/cortesia cancela PIX aberto.
 - Reutilizar PIX existente; sem TEF; sem negativação.
 - Segredos WS só backend + `protectSecretForStorage`.
-- Commit/push somente com autorização explícita do responsável (pular steps de commit se não autorizado).
+- Commits permitidos na branch de feature durante Subagent-Driven Development; **sem push** sem autorização explícita.
+- SPC é **módulo licenciável** por tenant: registrar em `module-registry`, gate com `isTenantIntegrationModuleEnabled(tenantId, 'spc')`, espelhar no **Converge** (`convergegestao.com.br`) para o superadmin licenciar instituições clientes. Produção FE publica pelo Converge — mudanças de módulo/admin precisam chegar lá.
 
 ## Review Focus
 
@@ -51,6 +52,28 @@
 | `frontend/.../integracoes/.../spc/page.tsx` | Config SPC |
 | `frontend/.../admin/consultas-spc/**` | Balcão + relatório |
 | `.cursor/skills/spc-brasil-integration/**` | Skill (já criada na aprovação) |
+| `backend/src/lib/integrations/module-registry.ts` | Catálogo `spc` + `implemented` |
+| `convergegestao.com.br/**` (espelho) | Mesmo módulo + UI platform para instituições |
+
+---
+
+### Task 0: Registrar módulo `spc` (licença por tenant) + espelho Converge
+
+**Files:**
+- Modify: `backend/src/lib/integrations/module-registry.ts` — add `spc` em `IntegrationModuleId` + `INTEGRATION_MODULES` (`category: 'ferramentas'`, `implemented: true` quando rotas existirem; na Task 0 pode ficar `implemented: false` até Task 3, ou `true` se preferir liberar catálogo cedo — **Ruling preferido:** `implemented: true` só após rotas mínimas; na Task 0 registrar com `implemented: false`, Task 9/10 marca `true`)
+- Modify: `frontend/src/lib/integration-modules-nav.ts` — entrada SPC
+- Modify: rotas SPC futuras — gate `isTenantIntegrationModuleEnabled(tenantId, 'spc')` (documentar; aplicar a partir da Task 3)
+- Modify (espelho): `../convergegestao.com.br/backend/src/lib/integrations/module-registry.ts` e nav equivalente
+- Modify (espelho): platform modules já lê `INTEGRATION_MODULES` — sem UI nova se o catálogo alimentar `/api/platform/.../modules`
+
+**Interfaces:**
+- Produces: `IntegrationModuleId` inclui `'spc'`; definição `{ id: 'spc', label: 'SPC Brasil', category: 'ferramentas', description: 'Consulta PF/PJ no balcão (crédito comercial).', implemented: false, firestoreDocId: 'spc' }`
+- Superadmin consegue ver o módulo na lista; piloto CDL habilitado por default (sem licença explícita); outros tenants só com `tenantModuleLicenses` enabled
+
+- [ ] **Step 1: Add `spc` ao registry em `cdl` e `convergegestao.com.br`**
+- [ ] **Step 2: Nav frontend (ambos repos) com item SPC (pode `implemented: false` até UI)**
+- [ ] **Step 3: Smoke** — `GET /api/platform/modules` (ou equivalente) lista `spc`
+- [ ] **Step 4: Commit** `feat(spc): register spc integration module for tenant licensing`
 
 ---
 
@@ -288,6 +311,7 @@ Run: `cd backend && npm test -- --test-name-pattern="spc"`
 | Teste cobrado | 3, 9 |
 | Relatório | 8, 10 |
 | Skill agentes | feita na aprovação + Task 10 AGENTS |
+| Módulo licenciável + Converge | Task 0 (+ gate nas Tasks 3+) |
 | Negativação / portal | out of scope |
 
 ## Execution handoff

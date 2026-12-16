@@ -73,3 +73,7 @@ packages/**/*.js.map
 # Backups locais (credenciais / dumps)
 _local_backups/
 
+
+# Git worktrees (local isolation)
+.worktrees/
+
