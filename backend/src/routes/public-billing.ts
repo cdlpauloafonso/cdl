@@ -1,7 +1,8 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { getPublicPaymentPageData } from '../modules/collections/scheduler.js';
 import { getInvoiceBoletoPdf } from '../modules/billing/boleto-delivery.js';
 import { loadAssociateCobrancas, readAssociateCobrancaToken } from '../modules/billing/associate-cobrancas.js';
+import { createAssociatePixBundle, getAssociatePixBundle, PixBundleError } from '../modules/billing/pix-bundle.js';
 import { SicoobApiError } from '../lib/sicoob/client.js';
 import { prisma } from '../lib/prisma.js';
 
@@ -41,6 +42,47 @@ router.get('/cobrancas/:token', async (req, res) => {
   } catch (err) {
     console.error('[public-billing] cobrancas', err);
     res.status(500).json({ error: 'Erro ao carregar cobranças.' });
+  }
+});
+
+function sendPixBundleError(res: Response, err: unknown, fallback: string): void {
+  if (err instanceof PixBundleError) {
+    res.status(err.httpStatus).json({ error: err.message });
+    return;
+  }
+  console.error('[public-billing] pix agrupado', err);
+  const status = err instanceof SicoobApiError ? 502 : 500;
+  res.status(status).json({ error: fallback });
+}
+
+/** Gera um Pix único com a soma dos títulos escolhidos. Os títulos só são quitados quando ele for pago. */
+router.post('/cobrancas/:token/pix-agrupado', async (req, res) => {
+  const parsed = readAssociateCobrancaToken(String(req.params.token ?? ''));
+  if (!parsed) {
+    res.status(404).json({ error: 'Link inválido.' });
+    return;
+  }
+  const raw = (req.body as { invoiceIds?: unknown } | undefined)?.invoiceIds;
+  const invoiceIds = Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : [];
+  try {
+    const bundle = await createAssociatePixBundle(parsed.tenantId, parsed.associateId, invoiceIds);
+    res.json(bundle);
+  } catch (err) {
+    sendPixBundleError(res, err, 'Não foi possível gerar o Pix agora. Tente novamente em instantes.');
+  }
+});
+
+router.get('/cobrancas/:token/pix-agrupado/:bundleId', async (req, res) => {
+  const parsed = readAssociateCobrancaToken(String(req.params.token ?? ''));
+  if (!parsed) {
+    res.status(404).json({ error: 'Link inválido.' });
+    return;
+  }
+  try {
+    const bundle = await getAssociatePixBundle(parsed.tenantId, parsed.associateId, String(req.params.bundleId ?? ''));
+    res.json(bundle);
+  } catch (err) {
+    sendPixBundleError(res, err, 'Não foi possível consultar o Pix.');
   }
 });
 

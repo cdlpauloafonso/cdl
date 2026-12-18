@@ -20,11 +20,10 @@ export type SicoobOAuthTokenResponse = {
 export type PixCobrancaStatus = 'ATIVA' | 'CONCLUIDA' | 'REMOVIDA_PELO_USUARIO_RECEBEDOR' | 'REMOVIDA_PELO_PSP';
 
 export type CreatePixCobrancaInput = {
-  txid: string;
-  calendarioExpiracaoSegundos: number;
-  valorOriginal: string; // formato Bacen: string decimal com 2 casas, ex. "150.00"
-  chave: string; // chave Pix do recebedor (cooperativa/cooperado)
+  calendario: { expiracao: number };
   devedor: { cpf?: string; cnpj?: string; nome: string };
+  valor: { original: string }; // formato Bacen: string decimal com 2 casas, ex. "150.00"
+  chave: string; // chave Pix do recebedor (cooperativa/cooperado)
   solicitacaoPagador?: string;
 };
 
@@ -38,6 +37,9 @@ export type PixCobrancaResponse = {
   valor: { original: string };
   chave: string;
   pixCopiaECola?: string;
+  brcode?: string;
+  /** Presente quando a cobrança foi paga (status CONCLUIDA). */
+  pix?: PixWebhookEntry[];
 };
 
 export type PixWebhookEntry = {

@@ -71,7 +71,9 @@ else
   npm install --no-audit --no-fund
 fi
 
-# 4) Prisma client (necessário porque o build importa @prisma/client)
+# 4) Schema no banco (sem --accept-data-loss: para se a mudança apagar dados) + Prisma client
+log "Aplicando schema Prisma no banco (db push)..."
+npx --yes prisma db push --skip-generate || fail "prisma db push falhou — confira DATABASE_URL e se a mudança de schema apaga dados"
 log "Gerando Prisma client..."
 npx --yes prisma generate
 

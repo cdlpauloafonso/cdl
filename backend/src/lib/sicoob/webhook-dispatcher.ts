@@ -4,6 +4,7 @@ import {
   findChargeByExternalId,
   updatePaymentChargeStatus,
 } from '../../modules/billing/payment-charge-repository.js';
+import { settlePixBundleFromSicoobPix } from '../../modules/billing/pix-bundle.js';
 import { settleSpcConsultationFromSicoobPix } from '../spc/pix-payment.js';
 import type { PixWebhookPayload } from './types.js';
 
@@ -20,6 +21,7 @@ export async function handleSicoobPixWebhookPayload(payload: PixWebhookPayload):
 
     const charge = await findChargeByExternalId(entry.txid, 'sicoob');
     if (!charge) {
+      if (await settlePixBundleFromSicoobPix(entry)) continue;
       await settleSpcConsultationFromSicoobPix(entry);
       continue;
     }

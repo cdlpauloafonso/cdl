@@ -1,21 +1,40 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { QRCodeSVG } from 'qrcode.react';
 import {
+  createPublicPixAgrupado,
   fetchPublicCobrancaPdf,
   fetchPublicCobrancas,
+  fetchPublicPixAgrupado,
   formatCentsBRL,
   type PublicCobrancaPacote,
   type PublicCobrancaTitulo,
+  type PublicPixAgrupado,
 } from '@/lib/billing-pay-api';
 import { openPdf } from '@/lib/open-pdf';
+
+const PIX_POLL_MS = 5000;
 
 function formatBrDate(iso: string): string {
   const [year, month, day] = iso.slice(0, 10).split('-');
   if (!year || !month || !day) return iso;
   return `${day}/${month}/${year}`;
+}
+
+function formatBrDateTime(iso: string): string {
+  return new Date(iso).toLocaleString('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function sameIds(left: string[], right: Set<string>): boolean {
+  return left.length === right.size && left.every((id) => right.has(id));
 }
 
 function CobrancasContent() {
@@ -26,10 +45,40 @@ function CobrancasContent() {
   const [pacote, setPacote] = useState<PublicCobrancaPacote | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [openingPdf, setOpeningPdf] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bundle, setBundle] = useState<PublicPixAgrupado | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [bundleError, setBundleError] = useState<string | null>(null);
+
+  const applyPacote = useCallback((data: PublicCobrancaPacote) => {
+    setPacote(data);
+    const active = data.pixAgrupado ?? null;
+    const openIds = new Set(data.titles.map((titulo) => titulo.invoiceId));
+    setBundle((current) => (current?.status === 'paid' ? current : active));
+    setSelected(
+      active && active.invoiceIds.every((id) => openIds.has(id)) ? new Set(active.invoiceIds) : openIds,
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!bundle || bundle.status !== 'pending' || !token) return;
+    const bundleId = bundle.id;
+    const timer = window.setInterval(() => {
+      fetchPublicPixAgrupado(token, bundleId)
+        .then((latest) => {
+          setBundle(latest);
+          if (latest.status === 'paid') {
+            void fetchPublicCobrancas(token).then(applyPacote).catch(() => undefined);
+          }
+        })
+        .catch(() => undefined);
+    }, PIX_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [bundle, token, applyPacote]);
 
   useEffect(() => {
     if (searchParams.get('preview') === '1' && process.env.NODE_ENV !== 'production') {
-      setPacote({
+      applyPacote({
         associateName: 'CFC BTN PAULO AFONSO',
         document: '12.348.353/0001-66',
         url: '',
@@ -65,10 +114,40 @@ function CobrancasContent() {
       return;
     }
     fetchPublicCobrancas(token)
-      .then(setPacote)
+      .then(applyPacote)
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Erro ao carregar.'))
       .finally(() => setLoading(false));
-  }, [token, searchParams]);
+  }, [token, searchParams, applyPacote]);
+
+  function toggleTitulo(invoiceId: string) {
+    setBundleError(null);
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(invoiceId)) next.delete(invoiceId);
+      else next.add(invoiceId);
+      return next;
+    });
+  }
+
+  function toggleTodos(titles: PublicCobrancaTitulo[]) {
+    setBundleError(null);
+    setSelected((current) =>
+      current.size === titles.length ? new Set() : new Set(titles.map((titulo) => titulo.invoiceId)),
+    );
+  }
+
+  async function gerarPixAgrupado() {
+    if (selected.size === 0) return;
+    setGenerating(true);
+    setBundleError(null);
+    try {
+      setBundle(await createPublicPixAgrupado(token, [...selected]));
+    } catch (err) {
+      setBundleError(err instanceof Error ? err.message : 'Não foi possível gerar o Pix.');
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   async function copyText(id: string, value: string) {
     try {
@@ -106,6 +185,9 @@ function CobrancasContent() {
   }
 
   const total = pacote.titles.reduce((sum, titulo) => sum + titulo.amountCents, 0);
+  const selectedTitles = pacote.titles.filter((titulo) => selected.has(titulo.invoiceId));
+  const selectedTotal = selectedTitles.reduce((sum, titulo) => sum + titulo.amountCents, 0);
+  const bundleForSelection = bundle?.status === 'pending' && sameIds(bundle.invoiceIds, selected) ? bundle : null;
 
   return (
     <div className="folha-root">
@@ -267,11 +349,16 @@ function CobrancasContent() {
         }
         .linha b { display: block; margin-bottom: 4px; }
         .rodape { margin: 22px 0 0; color: #5c6b80; font-size: 12px; }
+        .indice .sel { width: 28px; }
+        .indice .sel input { width: 18px; height: 18px; cursor: pointer; accent-color: #0f766e; }
+        .aguardando { color: #0f5132; font-size: 13px; }
+        .erro { color: #9f1239; font-weight: 600; }
         @media (max-width: 640px) {
           .indice thead { display: none; }
           .indice, .indice tbody, .indice tr, .indice td { display: block; width: 100%; }
           .indice tr { padding: 8px 0; border-bottom: 1px solid #e6edf5; }
           .indice td { border: 0; padding: 2px 0; }
+          .indice td.sel { width: 100%; display: flex; align-items: center; }
           .indice td::before {
             content: attr(data-label);
             display: inline-block;
@@ -324,6 +411,14 @@ function CobrancasContent() {
             <table className="indice">
               <thead>
                 <tr>
+                  <th className="no-print sel">
+                    <input
+                      type="checkbox"
+                      aria-label="Selecionar todos os títulos"
+                      checked={selected.size === pacote.titles.length}
+                      onChange={() => toggleTodos(pacote.titles)}
+                    />
+                  </th>
                   <th>Vencimento</th>
                   <th>Valor</th>
                   <th>Fatura</th>
@@ -333,6 +428,14 @@ function CobrancasContent() {
               <tbody>
                 {pacote.titles.map((titulo) => (
                   <tr key={titulo.invoiceId}>
+                    <td data-label="Incluir no Pix" className="no-print sel">
+                      <input
+                        type="checkbox"
+                        aria-label={`Incluir ${titulo.faturaLabel} no Pix único`}
+                        checked={selected.has(titulo.invoiceId)}
+                        onChange={() => toggleTitulo(titulo.invoiceId)}
+                      />
+                    </td>
                     <td data-label="Vencimento">
                       <a href={`#titulo-${titulo.invoiceId}`}>{formatBrDate(titulo.dueDate)}</a>
                     </td>
@@ -347,6 +450,76 @@ function CobrancasContent() {
                 ))}
               </tbody>
             </table>
+          )}
+
+          {bundle?.status === 'paid' && (
+            <section className="pix no-print">
+              <span className="pix-marca">PIX</span>
+              <h3>Pagamento confirmado</h3>
+              <p>
+                Recebemos {formatCentsBRL(bundle.amountCents)}. {bundle.invoiceIds.length === 1 ? 'O título foi quitado.' : `Os ${bundle.invoiceIds.length} títulos foram quitados.`}
+              </p>
+            </section>
+          )}
+
+          {pacote.titles.length > 0 && (
+            <section className="pix no-print">
+              <span className="pix-marca">PIX</span>
+              <h3>Pagar os títulos selecionados num Pix só</h3>
+              <p>
+                {selectedTitles.length === 0
+                  ? 'Marque na lista os títulos que deseja pagar.'
+                  : `${selectedTitles.length} ${selectedTitles.length === 1 ? 'título selecionado' : 'títulos selecionados'} · ${formatCentsBRL(selectedTotal)}`}
+              </p>
+              <p>
+                Use esta opção se o QR Code de algum título vencido der erro no banco. Os títulos só são quitados
+                quando o banco confirmar o pagamento deste Pix.
+              </p>
+
+              {bundleForSelection ? (
+                <>
+                  <figure className="qr">
+                    <QRCodeSVG value={bundleForSelection.pixCopyPaste} size={280} level="M" includeMargin />
+                    <figcaption>Pix único · {formatCentsBRL(bundleForSelection.amountCents)}</figcaption>
+                  </figure>
+                  <div className="acoes">
+                    <button
+                      type="button"
+                      className="btn btn-pix"
+                      onClick={() => void copyText('pix-agrupado', bundleForSelection.pixCopyPaste)}
+                    >
+                      {copied === 'pix-agrupado' ? 'Pix copiado' : 'Copiar código Pix'}
+                    </button>
+                  </div>
+                  <p className="aguardando">
+                    Válido até {formatBrDateTime(bundleForSelection.expiresAt)}. Aguardando pagamento… esta página
+                    atualiza sozinha quando o banco confirmar.
+                  </p>
+                </>
+              ) : (
+                <div className="acoes">
+                  <button
+                    type="button"
+                    className="btn btn-pix"
+                    disabled={generating || selectedTitles.length === 0}
+                    onClick={() => void gerarPixAgrupado()}
+                  >
+                    {generating
+                      ? 'Gerando Pix…'
+                      : selectedTitles.length === 0
+                        ? 'Selecione ao menos um título'
+                        : `Gerar Pix de ${formatCentsBRL(selectedTotal)}`}
+                  </button>
+                </div>
+              )}
+              {bundle && !bundleForSelection && bundle.status === 'pending' && (
+                <p className="aguardando">Gerar um novo Pix cancela o QR anterior, que ainda não foi pago.</p>
+              )}
+              {bundle && (bundle.status === 'expired' || bundle.status === 'cancelled') && !bundleForSelection && (
+                <p className="aguardando">O Pix anterior expirou ou foi cancelado. Gere um novo para pagar.</p>
+              )}
+              {bundleError && <p className="erro">{bundleError}</p>}
+            </section>
           )}
         </section>
 
@@ -394,6 +567,11 @@ function CobrancasContent() {
                     {copied === `pix-${titulo.invoiceId}` ? 'Pix copiado' : 'Copiar código Pix'}
                   </button>
                 </div>
+              )}
+              {titulo.atrasado && (
+                <p className="no-print">
+                  Se o banco recusar este QR Code, gere um Pix único na lista de cobranças no topo desta página.
+                </p>
               )}
             </section>
 

@@ -310,7 +310,7 @@ export async function markInvoicePaidFromWebhook(input: {
   paidAt: string;
   externalPaymentId?: string;
   eventId?: string;
-  source?: 'webhook' | 'sicoob-boleto';
+  source?: 'webhook' | 'sicoob-boleto' | 'sicoob-pix-agrupado';
 }): Promise<MembershipInvoiceRecord> {
   const invoice = await getInvoiceById(input.tenantId, input.invoiceId);
   if (!invoice) throw new Error('Fatura não encontrada.');
@@ -328,7 +328,7 @@ export async function markInvoicePaidFromWebhook(input: {
     action: 'billing.invoice.mark_paid',
     entityType: 'membershipInvoice',
     entityId: invoice.id,
-    userId: source === 'sicoob-boleto' ? 'sicoob-boleto' : 'asaas-webhook',
+    userId: source === 'webhook' ? 'asaas-webhook' : source,
     metadata: {
       source,
       paidAt,

@@ -3,6 +3,7 @@ import { prisma } from '../../lib/prisma.js';
 import { getSicoobConfigEffective } from '../../lib/sicoob/config.js';
 import { getBoletoSegundaVia } from '../../lib/sicoob/boleto.js';
 import { getAssociadoById } from '../associates/repository.js';
+import { findActiveAssociatePixBundle, type PixBundleView } from './pix-bundle.js';
 import { toDateOnlyString } from './prisma-utils.js';
 
 const MESES = [
@@ -36,6 +37,7 @@ export type CobrancaPacote = {
   document: string;
   url: string;
   titles: CobrancaTitulo[];
+  pixAgrupado: PixBundleView | null;
 };
 
 function frontendBaseUrl(): string {
@@ -185,5 +187,6 @@ export async function loadAssociateCobrancas(tenantId: string, associateId: stri
     document: formatDocument(associate?.cnpj ?? ''),
     url: associateCobrancaUrl(tenantId, associateId),
     titles,
+    pixAgrupado: await findActiveAssociatePixBundle(tenantId, associateId),
   };
 }

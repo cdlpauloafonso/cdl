@@ -60,6 +60,10 @@ else
   npm install --no-audit --no-fund
 fi
 
+# Sem --accept-data-loss: se a mudança de schema apagar dados, o deploy para aqui.
+log "Aplicando schema Prisma no banco (db push)..."
+npx --yes prisma db push --skip-generate || fail "prisma db push falhou — confira DATABASE_URL e se a mudança de schema apaga dados"
+
 log "Gerando Prisma client..."
 npx --yes prisma generate
 

@@ -34,6 +34,7 @@ import { getComunicaChatEffectiveConfig } from './lib/comunicachat/effective-con
 import { startBroadcastWorker } from './modules/whatsapp-broadcasts/worker.js';
 import { startSicoobSettlementWorker } from './lib/sicoob/boleto-settlement.js';
 import { startOverdueWorker } from './modules/billing/invoice-repository.js';
+import { startPixBundleWorker } from './modules/billing/pix-bundle.js';
 
 
 const app = express();
@@ -86,6 +87,7 @@ app.listen(PORT, async () => {
   console.log(`API CDL Paulo Afonso rodando em http://localhost:${PORT}`);
   startBroadcastWorker();
   startSicoobSettlementWorker();
+  startPixBundleWorker();
   startOverdueWorker();
   try {
     const certEmail = await getCertificateEmailEffectiveConfig();

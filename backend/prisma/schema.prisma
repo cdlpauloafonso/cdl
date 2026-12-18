@@ -182,6 +182,7 @@ model MembershipInvoice {
   updatedAt      DateTime                 @updatedAt
   charges        PaymentCharge[]
   adjustments    PaymentAdjustment[]
+  pixBundleItems PixChargeBundleItem[]
 
   @@unique([tenantId, membershipId, billingPeriod])
   @@index([tenantId, status])
@@ -216,6 +217,46 @@ model PaymentCharge {
   @@unique([provider, idempotencyKey])
   @@index([tenantId, status])
   @@index([tenantId, membershipInvoiceId])
+}
+
+enum PixBundleStatus {
+  pending
+  paid
+  cancelled
+  expired
+}
+
+/// Pix imediato que soma vários títulos em aberto. Os títulos só são quitados quando este txid é pago.
+model PixChargeBundle {
+  id           String                @id @default(cuid())
+  tenantId     String                @default("cdl-paulo-afonso")
+  associateId  String
+  provider     PaymentProvider       @default(sicoob)
+  txid         String                @unique
+  amountCents  Int
+  status       PixBundleStatus       @default(pending)
+  pixCopyPaste String                @db.Text
+  expiresAt    DateTime
+  paidAt       DateTime?
+  endToEndId   String?
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+  items        PixChargeBundleItem[]
+
+  @@index([tenantId, associateId, status])
+  @@index([status, createdAt])
+}
+
+model PixChargeBundleItem {
+  id          String            @id @default(cuid())
+  bundleId    String
+  bundle      PixChargeBundle   @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  invoiceId   String
+  invoice     MembershipInvoice @relation(fields: [invoiceId], references: [id])
+  amountCents Int
+
+  @@unique([bundleId, invoiceId])
+  @@index([invoiceId])
 }
 
 model PaymentAttempt {

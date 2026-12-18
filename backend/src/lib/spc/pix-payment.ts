@@ -6,9 +6,8 @@ import {
   buildSpcExternalReference,
   parseSpcExternalReference,
 } from '../asaas/types.js';
-import { sicoobRequest } from '../sicoob/client.js';
 import { getSicoobConfigEffective } from '../sicoob/config.js';
-import { createPixCobranca, getPixCobranca } from '../sicoob/pix.js';
+import { cancelPixCobranca, createPixCobranca, getPixCobranca } from '../sicoob/pix.js';
 import type { PixWebhookEntry } from '../sicoob/types.js';
 import {
   findConsultationByPixExternalId,
@@ -384,12 +383,7 @@ export async function cancelSpcPixCharge(tenantId: string, pixExternalId: string
     const config = await getSicoobConfigEffective(tenantId);
     if (!config.enabled) return;
     try {
-      await sicoobRequest(
-        'PATCH',
-        `/cob/${encodeURIComponent(pixExternalId)}`,
-        config,
-        { status: 'REMOVIDA_PELO_USUARIO_RECEBEDOR' },
-      );
+      await cancelPixCobranca(config, pixExternalId);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'cancel sicoob pix';
       console.warn('[spc/pix] sicoob cancel:', pixExternalId, message);
