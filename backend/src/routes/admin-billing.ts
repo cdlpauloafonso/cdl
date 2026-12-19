@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { requireAdminAuth } from '../lib/admin-auth.js';
 import { getAdminFirestore } from '../lib/firebase-admin.js';
 import { resolveTenantId } from '../lib/tenant.js';
-import { getAssociadoById, listAssociadosByTenant } from '../modules/associates/repository.js';
+import { getAssociadoById, getAssociadosByIds, listAssociadosByTenant } from '../modules/associates/repository.js';
 import {
   createMembership,
   getMembershipById,
@@ -79,17 +79,23 @@ router.get('/invoices', async (req, res) => {
   }
 
   try {
-    const [listed, associados] = await Promise.all([
-      listInvoices(tenantId, {
-        status,
-        associateId,
-        billingPeriod,
-        membershipId,
-        dueFrom,
-        dueTo,
-      }),
-      listAssociadosByTenant(tenantId),
-    ]);
+    const listed = await listInvoices(tenantId, {
+      status,
+      associateId,
+      billingPeriod,
+      membershipId,
+      dueFrom,
+      dueTo,
+    });
+    const associados =
+      listed.length === 0
+        ? []
+        : search
+          ? await listAssociadosByTenant(tenantId)
+          : await getAssociadosByIds(
+              tenantId,
+              listed.map((invoice) => invoice.associateId),
+            );
     const byId = new Map(associados.map((associate) => [associate.id, associate]));
     const invoices = listed
       .filter((invoice) => {

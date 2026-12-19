@@ -1,4 +1,4 @@
-import { waitForFirebaseAuthUser } from '@/lib/admin-auth';
+import { getAdminIdToken, waitForFirebaseAuthUser } from '@/lib/admin-auth';
 import {
   API_NOT_CONFIGURED_MESSAGE,
   getApiBaseUrl,
@@ -51,7 +51,7 @@ async function adminFetch(path: string, init: RequestInit = {}): Promise<Respons
   }
   const user = await waitForFirebaseAuthUser();
   if (!user) throw new Error('Sessão administrativa expirada. Faça login novamente.');
-  const idToken = await user.getIdToken();
+  const idToken = await getAdminIdToken(user);
   const headers = new Headers(init.headers ?? {});
   headers.set('Authorization', `Bearer ${idToken}`);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');

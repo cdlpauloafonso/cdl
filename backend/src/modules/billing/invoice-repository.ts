@@ -59,6 +59,17 @@ function dueMonthBounds(period: string): { gte: Date; lt: Date } | null {
   };
 }
 
+const OVERDUE_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+const lastOverdueCheckByTenant = new Map<string, number>();
+
+async function markInvoiceOverdueThrottled(tenantId: string): Promise<void> {
+  const now = Date.now();
+  const last = lastOverdueCheckByTenant.get(tenantId) ?? 0;
+  if (now - last < OVERDUE_CHECK_INTERVAL_MS) return;
+  lastOverdueCheckByTenant.set(tenantId, now);
+  await markInvoiceOverdue(tenantId);
+}
+
 export async function listInvoices(
   tenantId: string,
   filters?: {
@@ -70,7 +81,7 @@ export async function listInvoices(
     dueTo?: string;
   },
 ): Promise<MembershipInvoiceRecord[]> {
-  await markInvoiceOverdue(tenantId);
+  await markInvoiceOverdueThrottled(tenantId);
   const period = filters?.billingPeriod;
   const month = period ? dueMonthBounds(period) : null;
   const dueFrom = filters?.dueFrom;

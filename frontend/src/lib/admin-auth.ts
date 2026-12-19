@@ -88,6 +88,54 @@ function claimsArePlatformAdmin(claims: Record<string, unknown>): boolean {
   return Array.isArray(roles) && (roles.includes('platform_admin') || roles.includes('platformAdmin'));
 }
 
+const ACCESS_CHECK_TIMEOUT_MS = 4000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+function isFirebaseNetworkError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+  const message = 'message' in err ? String((err as { message?: unknown }).message ?? '') : '';
+  return code === 'auth/network-request-failed' || message.includes('auth/network-request-failed');
+}
+
+/**
+ * Obtém o ID token do usuário Firebase com 1 retry curto em falha transitória de rede
+ * e mensagem amigável em português caso o erro persista.
+ */
+export async function getAdminIdToken(user: User): Promise<string> {
+  try {
+    return await user.getIdToken();
+  } catch (firstErr) {
+    if (!isFirebaseNetworkError(firstErr)) throw firstErr;
+    await new Promise((r) => setTimeout(r, 600));
+    try {
+      return await user.getIdToken();
+    } catch (secondErr) {
+      if (isFirebaseNetworkError(secondErr)) {
+        throw new Error(
+          'Falha de rede ao validar sua sessão no Firebase. Verifique sua conexão, extensões do navegador ou a data/hora do computador e tente novamente.',
+        );
+      }
+      throw secondErr;
+    }
+  }
+}
+
 /**
  * Fonte única para "este usuário Firebase pode usar o painel admin?" (claim `admin`/`platformAdmin`
  * ou docs `admins/{uid}` / `platformAdmins/{uid}`). Resultado definitivo fica em cache por uid,
@@ -102,7 +150,7 @@ export async function getAdminAccess(user: User): Promise<AdminAccess> {
   let isPlatformAdmin = false;
 
   try {
-    const { claims } = await user.getIdTokenResult();
+    const { claims } = await withTimeout(user.getIdTokenResult(), ACCESS_CHECK_TIMEOUT_MS);
     isInstitutionAdmin = Boolean(claims?.admin);
     isPlatformAdmin = claimsArePlatformAdmin(claims ?? {});
   } catch {
@@ -112,19 +160,28 @@ export async function getAdminAccess(user: User): Promise<AdminAccess> {
   if (!isInstitutionAdmin || !isPlatformAdmin) {
     const { getFirestore, doc, getDoc } = await import('firebase/firestore');
     const db = getFirestore();
+    const checks = await Promise.all([
+      !isInstitutionAdmin
+        ? withTimeout(getDoc(doc(db, 'admins', user.uid)), ACCESS_CHECK_TIMEOUT_MS)
+            .then((snap) => ({ ok: true as const, exists: snap.exists() }))
+            .catch(() => ({ ok: false as const, exists: false }))
+        : Promise.resolve({ ok: true as const, exists: true }),
+      !isPlatformAdmin
+        ? withTimeout(getDoc(doc(db, 'platformAdmins', user.uid)), ACCESS_CHECK_TIMEOUT_MS)
+            .then((snap) => ({ ok: true as const, exists: snap.exists() }))
+            .catch(() => ({ ok: false as const, exists: false }))
+        : Promise.resolve({ ok: true as const, exists: true }),
+    ]);
+
     if (!isInstitutionAdmin) {
-      try {
-        isInstitutionAdmin = (await getDoc(doc(db, 'admins', user.uid))).exists();
-      } catch {
-        failed = true;
-      }
+      if (checks[0].ok) isInstitutionAdmin = checks[0].exists;
+      else failed = true;
     }
     if (!isPlatformAdmin) {
-      try {
-        isPlatformAdmin = (await getDoc(doc(db, 'platformAdmins', user.uid))).exists();
-      } catch {
+      if (checks[1].ok) isPlatformAdmin = checks[1].exists;
+      else if (!isInstitutionAdmin) {
         /* rule `platformAdmins` pode não estar publicada: não é motivo para negar o admin da instituição */
-        if (!isInstitutionAdmin) failed = true;
+        failed = true;
       }
     }
   }

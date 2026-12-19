@@ -144,11 +144,12 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
         if (!cancelled) setAuthStatus('unauthenticated');
         return;
       }
-      try {
-        setAdminSessionToken(await user.getIdToken());
-      } catch {
-        /* sem rede: mantém o token anterior; o Firebase tenta renovar depois */
-      }
+      void user
+        .getIdToken()
+        .then((token) => setAdminSessionToken(token))
+        .catch(() => {
+          /* sem rede: mantém o token anterior; o Firebase tenta renovar depois */
+        });
       const access = await getAdminAccess(user);
       if (cancelled) return;
       const allowed =
