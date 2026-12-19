@@ -72,14 +72,15 @@ function classifyBankStatus(situacao: string | undefined): 'paid' | 'open' | 'wr
   return 'unknown';
 }
 
-/** Consulta um título no Sicoob e quita se o banco já liquidou. */
+/** Consulta um título no Sicoob e quita ou baixa conforme a situação no banco. */
 export async function verifyOpenSicoobInvoice(
   tenantId: string,
   invoiceId: string,
-): Promise<{ paid: boolean; message: string }> {
+): Promise<{ paid: boolean; writtenOff?: boolean; message: string }> {
   const invoice = await getInvoiceById(tenantId, invoiceId);
   if (!invoice) throw new Error('Fatura não encontrada.');
   if (invoice.status === 'paid') return { paid: true, message: 'Este título já está quitado.' };
+  if (invoice.status === 'written_off') return { paid: false, writtenOff: true, message: 'Este título já está baixado.' };
   if (invoice.status === 'cancelled') throw new Error('Fatura cancelada não pode ser verificada.');
   if (invoice.status !== 'open' && invoice.status !== 'overdue') {
     throw new Error('Só é possível verificar título em aberto ou vencido.');
@@ -113,7 +114,18 @@ export async function verifyOpenSicoobInvoice(
   }
   if (state === 'open') return { paid: false, message: 'O Sicoob ainda mostra este boleto em aberto.' };
   if (state === 'written_off') {
-    return { paid: false, message: 'O Sicoob mostra este boleto baixado, sem pagamento.' };
+    await updatePaymentChargeStatus(charge.tenantId, charge.id, 'cancelled', {
+      externalEventId: `sicoob:boleto:written_off:${charge.externalId ?? charge.id}`,
+    });
+    await prisma.membershipInvoice.update({
+      where: { id: invoice.id },
+      data: { status: 'written_off' },
+    });
+    return {
+      paid: false,
+      writtenOff: true,
+      message: 'O Sicoob mostra este boleto baixado, sem pagamento. O título foi baixado no sistema.',
+    };
   }
   return { paid: false, message: 'O Sicoob não informou se este boleto foi pago.' };
 }

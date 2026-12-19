@@ -86,14 +86,25 @@ export async function listInvoicesForAdmin(filters?: {
   return body.invoices ?? [];
 }
 
-export async function verifyInvoicePaymentViaAdminApi(invoiceId: string): Promise<{ paid: boolean; message: string }> {
+export async function verifyInvoicePaymentViaAdminApi(
+  invoiceId: string,
+): Promise<{ paid: boolean; writtenOff: boolean; message: string }> {
   const res = await adminFetch(`/api/admin/billing/invoices/${encodeURIComponent(invoiceId)}/verify-payment`, {
     method: 'POST',
     body: JSON.stringify({}),
   });
-  const body = (await res.json().catch(() => ({}))) as { paid?: boolean; message?: string; error?: string };
+  const body = (await res.json().catch(() => ({}))) as {
+    paid?: boolean;
+    writtenOff?: boolean;
+    message?: string;
+    error?: string;
+  };
   if (!res.ok) throw new Error(body.error ?? `Erro ao verificar pagamento (${res.status}).`);
-  return { paid: body.paid === true, message: body.message ?? 'Consulta concluída.' };
+  return {
+    paid: body.paid === true,
+    writtenOff: body.writtenOff === true,
+    message: body.message ?? 'Consulta concluída.',
+  };
 }
 
 export async function cancelInvoiceViaAdminApi(invoiceId: string): Promise<MembershipInvoice> {

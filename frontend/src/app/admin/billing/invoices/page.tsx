@@ -304,7 +304,7 @@ export default function AdminBillingInvoicesPage() {
     try {
       const result = await verifyInvoicePaymentViaAdminApi(invoiceId);
       alert(result.message);
-      if (result.paid) await load();
+      if (result.paid || result.writtenOff) await load();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Erro ao verificar o pagamento.');
     } finally {
