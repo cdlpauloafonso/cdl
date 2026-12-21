@@ -10,13 +10,13 @@ import {
   updateMembership,
 } from '../modules/billing/membership-repository.js';
 import { cancelOpenInvoice } from '../modules/billing/cancel-invoice.js';
+import { markInvoicePaidAndWriteOffCharges } from '../modules/billing/mark-paid-invoice.js';
 import {
   currentBillingPeriod,
   generateMonthlyInvoices,
   getInvoiceById,
   listInvoices,
   markInvoiceOverdue,
-  markInvoicePaidManual,
 } from '../modules/billing/invoice-repository.js';
 import { buildBillingPreview } from '../modules/billing/billing-preview.js';
 import { buildAging } from '../modules/billing/aging.js';
@@ -374,7 +374,7 @@ router.post('/invoices/:invoiceId/mark-paid', async (req, res) => {
   }
 
   try {
-    const invoice = await markInvoicePaidManual({
+    const invoice = await markInvoicePaidAndWriteOffCharges({
       tenantId,
       invoiceId,
       paidAt,

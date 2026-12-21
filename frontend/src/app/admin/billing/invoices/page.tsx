@@ -862,7 +862,7 @@ export default function AdminBillingInvoicesPage() {
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-lg">
             <h2 className="text-lg font-bold text-gray-900">Baixa manual</h2>
             <p className="mt-2 text-sm text-cdl-gray-text">
-              A quitação será registrada em auditoria com seu usuário admin.
+              A quitação será registrada em auditoria com seu usuário admin. O boleto ou Pix em aberto também será baixado no banco, para não poder ser pago de novo.
             </p>
             <label className="mt-4 block text-sm font-medium text-gray-700">
               Motivo (opcional)
