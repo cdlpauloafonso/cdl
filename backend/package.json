@@ -14,7 +14,8 @@
     "billing:collections": "tsx scripts/run-collection-scheduler.ts",
     "validate:reconciliation": "tsx scripts/validate-reconciliation.ts",
     "test:billing": "tsx --test src/modules/billing/*.test.ts",
-    "test:spc": "tsx --test src/lib/spc/*.test.ts"
+    "test:spc": "tsx --test src/lib/spc/*.test.ts",
+    "test:reconciliation": "tsx --test src/modules/reconciliation/**/*.test.ts src/lib/sicoob/extrato.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

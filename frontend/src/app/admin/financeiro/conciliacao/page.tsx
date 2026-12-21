@@ -8,6 +8,7 @@ import {
   confirmReconciliationMatchApi,
   getReconciliationDetail,
   importReconciliationFile,
+  importSicoobStatement,
   listReconciliationBatches,
   rejectReconciliationMatchApi,
   rerunReconciliationSuggestions,
@@ -60,6 +61,10 @@ export default function FinanceiroConciliacaoPage() {
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [source, setSource] = useState<'ofx' | 'csv'>('ofx');
+  const now = new Date();
+  const [sicoobMes, setSicoobMes] = useState(now.getMonth() + 1);
+  const [sicoobAno, setSicoobAno] = useState(now.getFullYear());
+  const [importingSicoob, setImportingSicoob] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyMatchId, setBusyMatchId] = useState<string | null>(null);
   const [manualLineId, setManualLineId] = useState<string | null>(null);
@@ -117,6 +122,24 @@ export default function FinanceiroConciliacaoPage() {
     for (const inv of openInvoices) map.set(inv.id, inv);
     return map;
   }, [openInvoices]);
+
+  const handleImportSicoob = async () => {
+    setImportingSicoob(true);
+    setError(null);
+    try {
+      const { batch, suggestionCount } = await importSicoobStatement({
+        mes: sicoobMes,
+        ano: sicoobAno,
+      });
+      await loadBatches();
+      await loadDetail(batch.id);
+      alert(`Extrato Sicoob: ${batch.lineCount} linha(s), ${suggestionCount} sugestão(ões) de match.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao buscar extrato Sicoob.');
+    } finally {
+      setImportingSicoob(false);
+    }
+  };
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -208,7 +231,7 @@ export default function FinanceiroConciliacaoPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Conciliação bancária</h1>
           <p className="mt-1 text-sm text-cdl-gray-text">
-            Importe extrato OFX ou CSV e confirme a baixa das mensalidades.{' '}
+            Importe o extrato OFX/CSV ou busque o mês direto no Sicoob e confirme a baixa das mensalidades.{' '}
             <Link href="/admin/billing/invoices" className="text-cdl-blue hover:underline">
               Ver faturas
             </Link>
@@ -231,12 +254,44 @@ export default function FinanceiroConciliacaoPage() {
         <input ref={fileRef} type="file" accept=".ofx,.csv,text/csv,application/x-ofx" className="hidden" onChange={handleImport} />
         <button
           type="button"
-          disabled={importing || !isApiConfiguredForClient()}
+          disabled={importing || importingSicoob || !isApiConfiguredForClient()}
           onClick={() => fileRef.current?.click()}
           className="btn-primary disabled:opacity-50"
         >
           {importing ? 'Importando…' : 'Importar extrato'}
         </button>
+        <div className="flex flex-wrap items-end gap-2 border-l border-gray-200 pl-3">
+          <div>
+            <label className="block text-xs font-medium text-gray-600">Mês Sicoob</label>
+            <input
+              type="number"
+              min={1}
+              max={12}
+              value={sicoobMes}
+              onChange={(e) => setSicoobMes(Number(e.target.value))}
+              className="mt-1 w-20 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600">Ano</label>
+            <input
+              type="number"
+              min={2000}
+              max={2100}
+              value={sicoobAno}
+              onChange={(e) => setSicoobAno(Number(e.target.value))}
+              className="mt-1 w-24 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={importing || importingSicoob || !isApiConfiguredForClient()}
+            onClick={() => void handleImportSicoob()}
+            className="rounded-lg border border-cdl-blue px-4 py-2 text-sm font-medium text-cdl-blue hover:bg-blue-50 disabled:opacity-50"
+          >
+            {importingSicoob ? 'Buscando…' : 'Buscar extrato Sicoob'}
+          </button>
+        </div>
       </div>
 
       {error && (

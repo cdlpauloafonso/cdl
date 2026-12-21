@@ -19,8 +19,8 @@ const tokenCache = new Map<string, CachedToken>();
 // Margem de segurança sobre o TTL informado (Sicoob costuma expirar em ~300s).
 const TOKEN_SAFETY_MARGIN_MS = 30_000;
 
-function tokenCacheKey(config: SicoobEffectiveConfig): string {
-  return `${config.env}:${config.clientId}`;
+function tokenCacheKey(config: SicoobEffectiveConfig, scopes: string[]): string {
+  return `${config.env}:${config.clientId}:${scopes.join(' ')}`;
 }
 
 /**
@@ -28,13 +28,13 @@ function tokenCacheKey(config: SicoobEffectiveConfig): string {
  * um servidor Keycloak compartilhado (auth.sicoob.com.br), mas isso não foi validado
  * contra a documentação oficial (portal é SPA, sem conteúdo acessível via fetch).
  */
-async function fetchAccessToken(config: SicoobEffectiveConfig): Promise<CachedToken> {
+async function fetchAccessToken(config: SicoobEffectiveConfig, scopes: string[]): Promise<CachedToken> {
   const dispatcher = getSicoobDispatcher({ pfxBase64: config.certificateBase64, passphrase: config.certificatePassphrase });
 
   const body = new URLSearchParams({
     grant_type: 'client_credentials',
     client_id: config.clientId,
-    scope: config.scopes.join(' '),
+    scope: scopes.join(' '),
   });
 
   const res = await fetch(config.tokenUrl, {
@@ -67,12 +67,15 @@ async function fetchAccessToken(config: SicoobEffectiveConfig): Promise<CachedTo
   };
 }
 
-export async function getSicoobAccessToken(config: SicoobEffectiveConfig): Promise<string> {
-  const key = tokenCacheKey(config);
+export async function getSicoobAccessToken(
+  config: SicoobEffectiveConfig,
+  scopes: string[] = config.scopes,
+): Promise<string> {
+  const key = tokenCacheKey(config, scopes);
   const cached = tokenCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.accessToken;
 
-  const fresh = await fetchAccessToken(config);
+  const fresh = await fetchAccessToken(config, scopes);
   tokenCache.set(key, fresh);
   return fresh.accessToken;
 }
@@ -82,10 +85,11 @@ export async function sicoobRequest<T>(
   path: string,
   config: SicoobEffectiveConfig,
   body?: Record<string, unknown>,
+  options?: { scopes?: string[] },
 ): Promise<T> {
   if (!config.enabled) throw new Error('SICOOB_NOT_CONFIGURED');
 
-  const accessToken = await getSicoobAccessToken(config);
+  const accessToken = await getSicoobAccessToken(config, options?.scopes ?? config.scopes);
   const dispatcher = getSicoobDispatcher({ pfxBase64: config.certificateBase64, passphrase: config.certificatePassphrase });
   const url = `${config.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
 

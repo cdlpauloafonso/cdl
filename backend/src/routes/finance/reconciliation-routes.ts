@@ -5,11 +5,16 @@ import {
   assignManualMatch,
   confirmReconciliationMatch,
   getReconciliationDetail,
+  importParsedReconciliation,
   importReconciliationFile,
   listReconciliationBatches,
   rejectReconciliationMatch,
   rerunSuggestMatches,
 } from '../../modules/reconciliation/reconciliation-service.js';
+import { decodeOfxBuffer } from '../../modules/reconciliation/parsers/ofx-parser.js';
+import { getSicoobConfigEffective } from '../../lib/sicoob/config.js';
+import { fetchSicoobExtrato, parseSicoobExtratoPeriod } from '../../lib/sicoob/extrato.js';
+import { SicoobApiError } from '../../lib/sicoob/client.js';
 
 function requireDb(res: import('express').Response) {
   const db = getAdminFirestore();
@@ -65,7 +70,8 @@ export function createReconciliationRouter(): Router {
     let content = body.content?.trim() ?? '';
     if (!content && body.contentBase64) {
       try {
-        content = Buffer.from(body.contentBase64, 'base64').toString('utf-8');
+        const buffer = Buffer.from(body.contentBase64, 'base64');
+        content = source === 'ofx' ? decodeOfxBuffer(buffer) : buffer.toString('utf-8');
       } catch {
         res.status(400).json({ error: 'contentBase64 inválido.' });
         return;
@@ -88,6 +94,47 @@ export function createReconciliationRouter(): Router {
       res.status(201).json({ ok: true, ...result });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao importar extrato.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  router.post('/import-sicoob', async (req, res) => {
+    if (!requireDb(res)) return;
+    const admin = getAdmin(req);
+    if (!admin?.uid) {
+      res.status(401).json({ error: 'Administrador não identificado.' });
+      return;
+    }
+
+    const tenantId = resolveTenantId(req);
+    const mes = Number(req.body?.mes);
+    const ano = Number(req.body?.ano);
+
+    try {
+      parseSicoobExtratoPeriod(mes, ano);
+      const config = await getSicoobConfigEffective(tenantId);
+      if (!config.enabled) {
+        res.status(400).json({ error: 'Integração Sicoob não está configurada.' });
+        return;
+      }
+
+      const extrato = await fetchSicoobExtrato(config, mes, ano);
+      const result = await importParsedReconciliation({
+        tenantId,
+        source: 'api',
+        fileName: `sicoob-extrato-${ano}-${String(mes).padStart(2, '0')}`,
+        bankCode: '756',
+        importedBy: admin.uid,
+        lines: extrato.lines,
+      });
+      res.status(201).json({ ok: true, ...result });
+    } catch (err) {
+      const msg =
+        err instanceof SicoobApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Erro ao buscar extrato Sicoob.';
       res.status(400).json({ error: msg });
     }
   });

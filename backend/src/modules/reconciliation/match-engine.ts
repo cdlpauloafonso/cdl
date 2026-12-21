@@ -1,5 +1,6 @@
 import { listInvoices } from '../billing/invoice-repository.js';
 import { getAdminFirestore } from '../../lib/firebase-admin.js';
+import { prisma } from '../../lib/prisma.js';
 import type {
   FirestoreReconciliationLineDoc,
   FirestoreReconciliationMatchDoc,
@@ -46,19 +47,29 @@ async function loadAssociateCnpjMap(
   return map;
 }
 
+export function collectLineMatchReferences(line: {
+  bankReference?: string;
+  externalReference?: string;
+  description?: string;
+}): string[] {
+  const refs = [line.bankReference, line.externalReference]
+    .map((value) => String(value ?? '').trim())
+    .filter((value) => value && value !== '0');
+  return [...new Set(refs)];
+}
+
 async function loadPaymentChargesByExternalId(
   tenantId: string,
 ): Promise<Map<string, { chargeId: string; invoiceId: string }>> {
-  const db = getAdminFirestore();
   const map = new Map<string, { chargeId: string; invoiceId: string }>();
-  if (!db) return map;
-
-  const snap = await db.collection('paymentCharges').where('tenantId', '==', tenantId).get();
-  for (const d of snap.docs) {
-    const data = d.data();
-    const ext = String(data.externalId ?? '').trim();
-    const invoiceId = String(data.membershipInvoiceId ?? '').trim();
-    if (ext && invoiceId) map.set(ext, { chargeId: d.id, invoiceId });
+  const rows = await prisma.paymentCharge.findMany({
+    where: { tenantId, externalId: { not: null } },
+    select: { id: true, externalId: true, membershipInvoiceId: true },
+  });
+  for (const row of rows) {
+    const ext = String(row.externalId ?? '').trim();
+    const invoiceId = String(row.membershipInvoiceId ?? '').trim();
+    if (ext && invoiceId) map.set(ext, { chargeId: row.id, invoiceId });
   }
   return map;
 }
@@ -89,10 +100,8 @@ export async function suggestMatchesForReconciliation(
   // 1. High — referência externa (Pix e2e, FITID, externalId Asaas)
   for (const line of lines) {
     if (usedLineIds.has(line.id)) continue;
-    const ref = String(line.externalReference ?? line.bankReference ?? '').trim();
-    if (!ref) continue;
-
-    const charge = chargeByExt.get(ref);
+    const refs = collectLineMatchReferences(line);
+    const charge = refs.map((ref) => chargeByExt.get(ref)).find(Boolean);
     if (!charge) continue;
 
     const inv = candidates.find((i) => i.id === charge.invoiceId);

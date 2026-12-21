@@ -74,6 +74,24 @@ export async function listReconciliationBatches(): Promise<ReconciliationBatch[]
   return body.batches ?? [];
 }
 
+export async function importSicoobStatement(input: {
+  mes: number;
+  ano: number;
+}): Promise<{ batch: ReconciliationBatch; suggestionCount: number }> {
+  const res = await financeFetch('/reconciliations/import-sicoob', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    batch?: ReconciliationBatch;
+    suggestionCount?: number;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao buscar extrato Sicoob (${res.status}).`);
+  if (!body.batch) throw new Error('Resposta inválida do servidor.');
+  return { batch: body.batch, suggestionCount: body.suggestionCount ?? 0 };
+}
+
 export async function importReconciliationFile(input: {
   source: 'ofx' | 'csv';
   fileName: string;

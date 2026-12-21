@@ -8,6 +8,7 @@ import type {
   ReconciliationBatchStatus,
   ReconciliationSource,
 } from './types.js';
+import { omitUndefinedFields } from './firestore-doc.js';
 
 const BATCHES = 'bankReconciliations';
 const LINES = 'reconciliationLines';
@@ -59,7 +60,7 @@ export async function createReconciliationBatch(input: {
   const lineDocs: FirestoreReconciliationLineDoc[] = [];
   const batchWrite = db.batch();
 
-  batchWrite.set(batchRef, batchDoc);
+  batchWrite.set(batchRef, omitUndefinedFields(batchDoc as Record<string, unknown>));
 
   for (const line of input.lines) {
     const lineRef = db.collection(LINES).doc();
@@ -75,7 +76,7 @@ export async function createReconciliationBatch(input: {
       matched: false,
       created_at: admin.firestore.FieldValue.serverTimestamp(),
     };
-    batchWrite.set(lineRef, lineDoc);
+    batchWrite.set(lineRef, omitUndefinedFields(lineDoc as Record<string, unknown>));
     lineDocs.push({ id: lineRef.id, ...lineDoc });
   }
 
@@ -195,7 +196,7 @@ export async function saveSuggestedMatches(
       created_at: admin.firestore.FieldValue.serverTimestamp(),
       updated_at: admin.firestore.FieldValue.serverTimestamp(),
     };
-    batch.set(ref, doc);
+    batch.set(ref, omitUndefinedFields(doc as Record<string, unknown>));
     saved.push({ id: ref.id, ...m });
   }
 
@@ -233,7 +234,7 @@ export async function createManualMatch(input: {
     created_at: admin.firestore.FieldValue.serverTimestamp(),
     updated_at: admin.firestore.FieldValue.serverTimestamp(),
   };
-  await ref.set(doc);
+  await ref.set(omitUndefinedFields(doc as Record<string, unknown>));
   return { id: ref.id, ...doc };
 }
 
@@ -251,10 +252,12 @@ export async function updateMatchStatus(
   await db
     .collection(MATCHES)
     .doc(matchId)
-    .update({
-      ...patch,
-      updated_at: admin.firestore.FieldValue.serverTimestamp(),
-    });
+    .update(
+      omitUndefinedFields({
+        ...patch,
+        updated_at: admin.firestore.FieldValue.serverTimestamp(),
+      }),
+    );
 }
 
 export async function markLineMatched(tenantId: string, lineId: string): Promise<void> {

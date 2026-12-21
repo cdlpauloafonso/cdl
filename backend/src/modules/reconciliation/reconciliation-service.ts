@@ -1,5 +1,6 @@
 import { parseCsvContent } from './parsers/csv-parser.js';
-import { parseOfxContent } from './parsers/ofx-parser.js';
+import { parseOfxStatement } from './parsers/ofx-parser.js';
+import type { ParsedStatementLine, ReconciliationSource } from './types.js';
 import {
   createManualMatch,
   createReconciliationBatch,
@@ -18,7 +19,6 @@ import {
 import { suggestMatchesForReconciliation } from './match-engine.js';
 import { markInvoicePaidFromReconciliation } from '../billing/invoice-repository.js';
 import { updatePaymentChargeStatus } from '../billing/payment-charge-repository.js';
-import type { ReconciliationSource } from './types.js';
 
 export type ImportReconciliationInput = {
   tenantId: string;
@@ -29,16 +29,16 @@ export type ImportReconciliationInput = {
   importedBy: string;
 };
 
-export async function importReconciliationFile(input: ImportReconciliationInput) {
-  if (input.source !== 'ofx' && input.source !== 'csv') {
-    throw new Error('Formato não suportado. Use ofx ou csv.');
-  }
-
-  const parsed =
-    input.source === 'ofx' ? parseOfxContent(input.content) : parseCsvContent(input.content);
-
-  if (parsed.length === 0) {
-    throw new Error('Nenhuma linha de crédito encontrada no arquivo.');
+async function persistImportedLines(input: {
+  tenantId: string;
+  source: ReconciliationSource;
+  fileName: string;
+  bankCode?: string;
+  importedBy: string;
+  parsed: ParsedStatementLine[];
+}) {
+  if (input.parsed.length === 0) {
+    throw new Error('Nenhuma linha de crédito encontrada no extrato.');
   }
 
   const { batch, lines } = await createReconciliationBatch({
@@ -47,7 +47,7 @@ export async function importReconciliationFile(input: ImportReconciliationInput)
     fileName: input.fileName,
     bankCode: input.bankCode,
     importedBy: input.importedBy,
-    lines: parsed,
+    lines: input.parsed,
   });
 
   const suggestions = await suggestMatchesForReconciliation(input.tenantId, batch.id, lines);
@@ -57,6 +57,51 @@ export async function importReconciliationFile(input: ImportReconciliationInput)
   }
 
   return { batch, lines, matches, suggestionCount: suggestions.length };
+}
+
+export async function importReconciliationFile(input: ImportReconciliationInput) {
+  if (input.source !== 'ofx' && input.source !== 'csv') {
+    throw new Error('Formato não suportado. Use ofx ou csv.');
+  }
+
+  if (input.source === 'ofx') {
+    const statement = parseOfxStatement(input.content);
+    return persistImportedLines({
+      tenantId: input.tenantId,
+      source: 'ofx',
+      fileName: input.fileName,
+      bankCode: input.bankCode || statement.bankCode,
+      importedBy: input.importedBy,
+      parsed: statement.lines,
+    });
+  }
+
+  return persistImportedLines({
+    tenantId: input.tenantId,
+    source: 'csv',
+    fileName: input.fileName,
+    bankCode: input.bankCode,
+    importedBy: input.importedBy,
+    parsed: parseCsvContent(input.content),
+  });
+}
+
+export async function importParsedReconciliation(input: {
+  tenantId: string;
+  source: ReconciliationSource;
+  fileName: string;
+  bankCode?: string;
+  importedBy: string;
+  lines: ParsedStatementLine[];
+}) {
+  return persistImportedLines({
+    tenantId: input.tenantId,
+    source: input.source,
+    fileName: input.fileName,
+    bankCode: input.bankCode,
+    importedBy: input.importedBy,
+    parsed: input.lines,
+  });
 }
 
 export async function rerunSuggestMatches(tenantId: string, reconciliationId: string) {
