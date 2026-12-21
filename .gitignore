@@ -77,3 +77,4 @@ _local_backups/
 # Git worktrees (local isolation)
 .worktrees/
 
+.vercel
