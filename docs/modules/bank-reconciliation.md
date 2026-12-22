@@ -56,9 +56,12 @@ Extensão billing:
 Prioridade decrescente:
 
 1. **ID gateway** na linha (e2e Pix, externalReference) = `PaymentCharge.externalId` → `high`
-2. **Valor exato** + **data** ± 2 dias + **CNPJ** últimos 4 dígitos na descrição → `medium`
-3. **Valor exato** + data ± 5 dias, única fatura aberta do valor → `low`
-4. Demais → fila revisão manual
+2. **Valor exato** + janela de até 20 dias do vencimento (ou 5 dias da data de pagamento, se a fatura já estiver quitada) + **nome do associado** ou **CNPJ** na descrição → `medium`
+3. **Valor exato** + mesma janela, única fatura candidata daquele valor → `low`
+4. **Um Pix que soma várias mensalidades** do mesmo associado, quando o nome ou o CNPJ aparece na descrição e existe um único conjunto cuja soma fecha com a linha → `medium`. A baixa das faturas só acontece depois da confirmação.
+5. Demais → o operador busca pelo nome, marca as faturas cuja soma fecha com o Pix, vincula um lançamento do livro-caixa ou registra um lançamento novo
+
+Fatura já paga pode ser vinculada só para conferir o extrato. A baixa não é repetida.
 
 Nunca baixar automaticamente com confidence `low` sem config tenant explícita.
 
@@ -72,8 +75,9 @@ Nunca baixar automaticamente com confidence `low` sem config tenant explícita.
 3. suggestMatches() preenche sugestões
 4. Usuário confirma/rejeita (permission: billing.reconciliation.operate)
 5. Para cada match confirmado:
-   - MembershipInvoice → paid
+   - Cada MembershipInvoice em aberto do vínculo → paid (fatura já paga só fica conferida). Um Pix pode quitar várias faturas do mesmo associado.
    - PaymentCharge → confirmed
+   - Lançamento do livro-caixa, quando a linha não é mensalidade
    - AuditLog + IntegrationLog
 ```
 

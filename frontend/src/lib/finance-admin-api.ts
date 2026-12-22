@@ -50,7 +50,29 @@ export type ReconciliationLine = {
   amountCents: number;
   description: string;
   bankReference?: string;
+  externalReference?: string;
+  direction?: 'credit' | 'debit';
   matched: boolean;
+};
+
+export type ReconciliationInvoiceSummary = {
+  id: string;
+  associateId?: string;
+  associateName: string;
+  billingPeriod: string;
+  amountCents: number;
+  dueDate: string;
+  status: string;
+  paidAt?: string | null;
+};
+
+export type ReconciliationCashSummary = {
+  id: string;
+  descricao: string;
+  categoria: string;
+  data: string;
+  valor: number;
+  tipo: 'entrada' | 'saida';
 };
 
 export type ReconciliationMatch = {
@@ -58,10 +80,15 @@ export type ReconciliationMatch = {
   reconciliationId: string;
   lineId: string;
   membershipInvoiceId?: string;
+  membershipInvoiceIds?: string[];
+  cashEntryId?: string;
   confidence: 'high' | 'medium' | 'low' | 'manual';
   matchedBy: 'auto' | 'user';
   status: 'suggested' | 'confirmed' | 'rejected';
   confirmedAt?: string;
+  invoice?: ReconciliationInvoiceSummary | null;
+  invoices?: ReconciliationInvoiceSummary[];
+  cashEntry?: ReconciliationCashSummary | null;
 };
 
 export async function listReconciliationBatches(): Promise<ReconciliationBatch[]> {
@@ -162,14 +189,55 @@ export async function rejectReconciliationMatchApi(
 export async function assignManualReconciliationMatch(
   reconciliationId: string,
   lineId: string,
-  membershipInvoiceId: string,
+  target: { membershipInvoiceId?: string; membershipInvoiceIds?: string[]; cashEntryId?: string },
 ): Promise<void> {
   const res = await financeFetch(
     `/reconciliations/${encodeURIComponent(reconciliationId)}/lines/${encodeURIComponent(lineId)}/match`,
-    { method: 'POST', body: JSON.stringify({ membershipInvoiceId }) },
+    { method: 'POST', body: JSON.stringify(target) },
   );
   const body = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) throw new Error(body.error ?? `Erro ao vincular (${res.status}).`);
+}
+
+export async function getReconciliationLinkOptions(reconciliationId: string): Promise<{
+  invoices: ReconciliationInvoiceSummary[];
+  cashEntries: ReconciliationCashSummary[];
+}> {
+  const res = await financeFetch(
+    `/reconciliations/${encodeURIComponent(reconciliationId)}/link-options`,
+  );
+  const body = (await res.json().catch(() => ({}))) as {
+    invoices?: ReconciliationInvoiceSummary[];
+    cashEntries?: ReconciliationCashSummary[];
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao carregar vínculos (${res.status}).`);
+  return { invoices: body.invoices ?? [], cashEntries: body.cashEntries ?? [] };
+}
+
+export async function registerReconciliationCashEntry(
+  reconciliationId: string,
+  lineId: string,
+  input: { categoria: string; descricao: string; metodoPagamento: 'pix' | 'cartao' | 'dinheiro' },
+): Promise<void> {
+  const res = await financeFetch(
+    `/reconciliations/${encodeURIComponent(reconciliationId)}/lines/${encodeURIComponent(lineId)}/cash-entry`,
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao registrar lançamento (${res.status}).`);
+}
+
+export type CashCategoryOption = { id: string; nome: string };
+
+export async function listCashCategoriesViaAdminApi(): Promise<CashCategoryOption[]> {
+  const res = await financeFetch('/cash/categories');
+  const body = (await res.json().catch(() => ({}))) as {
+    categories?: CashCategoryOption[];
+    error?: string;
+  };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao listar categorias (${res.status}).`);
+  return body.categories ?? [];
 }
 
 export async function rerunReconciliationSuggestions(reconciliationId: string): Promise<number> {

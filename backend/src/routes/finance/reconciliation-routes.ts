@@ -7,7 +7,9 @@ import {
   getReconciliationDetail,
   importParsedReconciliation,
   importReconciliationFile,
+  listLinkOptions,
   listReconciliationBatches,
+  registerCashEntryFromLine,
   rejectReconciliationMatch,
   rerunSuggestMatches,
 } from '../../modules/reconciliation/reconciliation-service.js';
@@ -139,6 +141,24 @@ export function createReconciliationRouter(): Router {
     }
   });
 
+  router.get('/:reconciliationId/link-options', async (req, res) => {
+    if (!requireDb(res)) return;
+    const tenantId = resolveTenantId(req);
+    const reconciliationId = String(req.params.reconciliationId ?? '').trim();
+    if (!reconciliationId) {
+      res.status(400).json({ error: 'ID inválido.' });
+      return;
+    }
+
+    try {
+      const options = await listLinkOptions(tenantId, reconciliationId);
+      res.json({ tenantId, ...options });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao listar opções de vínculo.';
+      res.status(msg.includes('não encontrada') ? 404 : 500).json({ error: msg });
+    }
+  });
+
   router.get('/:reconciliationId', async (req, res) => {
     if (!requireDb(res)) return;
     const tenantId = resolveTenantId(req);
@@ -186,9 +206,13 @@ export function createReconciliationRouter(): Router {
     const reconciliationId = String(req.params.reconciliationId ?? '').trim();
     const lineId = String(req.params.lineId ?? '').trim();
     const invoiceId = String(req.body?.membershipInvoiceId ?? '').trim();
+    const invoiceIds = Array.isArray(req.body?.membershipInvoiceIds)
+      ? req.body.membershipInvoiceIds.map((id: unknown) => String(id ?? '').trim()).filter(Boolean)
+      : [];
+    const cashEntryId = String(req.body?.cashEntryId ?? '').trim();
 
-    if (!invoiceId) {
-      res.status(400).json({ error: 'membershipInvoiceId é obrigatório.' });
+    if (!invoiceId && invoiceIds.length === 0 && !cashEntryId) {
+      res.status(400).json({ error: 'Escolha uma fatura ou um lançamento.' });
       return;
     }
 
@@ -197,12 +221,46 @@ export function createReconciliationRouter(): Router {
         tenantId,
         reconciliationId,
         lineId,
-        membershipInvoiceId: invoiceId,
+        membershipInvoiceId: invoiceId || undefined,
+        membershipInvoiceIds: invoiceIds.length > 0 ? invoiceIds : undefined,
+        cashEntryId: cashEntryId || undefined,
         userId: admin.uid,
+        userEmail: admin.email,
       });
       res.status(201).json({ ok: true, match });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao vincular.' });
+    }
+  });
+
+  router.post('/:reconciliationId/lines/:lineId/cash-entry', async (req, res) => {
+    if (!requireDb(res)) return;
+    const admin = getAdmin(req);
+    if (!admin?.uid) {
+      res.status(401).json({ error: 'Administrador não identificado.' });
+      return;
+    }
+
+    const tenantId = resolveTenantId(req);
+    const reconciliationId = String(req.params.reconciliationId ?? '').trim();
+    const lineId = String(req.params.lineId ?? '').trim();
+    const metodo = String(req.body?.metodoPagamento ?? '').trim();
+
+    try {
+      const match = await registerCashEntryFromLine({
+        tenantId,
+        reconciliationId,
+        lineId,
+        categoria: String(req.body?.categoria ?? ''),
+        descricao: String(req.body?.descricao ?? ''),
+        metodoPagamento:
+          metodo === 'pix' || metodo === 'cartao' || metodo === 'dinheiro' ? metodo : undefined,
+        userId: admin.uid,
+        userEmail: admin.email,
+      });
+      res.status(201).json({ ok: true, match });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao registrar lançamento.' });
     }
   });
 

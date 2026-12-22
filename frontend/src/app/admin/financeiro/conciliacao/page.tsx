@@ -2,21 +2,26 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { listInvoicesForAdmin, type MembershipInvoice } from '@/lib/billing-admin-api';
 import {
   assignManualReconciliationMatch,
   confirmReconciliationMatchApi,
   getReconciliationDetail,
+  getReconciliationLinkOptions,
   importReconciliationFile,
   importSicoobStatement,
+  listCashCategoriesViaAdminApi,
   listReconciliationBatches,
+  registerReconciliationCashEntry,
   rejectReconciliationMatchApi,
   rerunReconciliationSuggestions,
+  type CashCategoryOption,
   type ReconciliationBatch,
+  type ReconciliationCashSummary,
+  type ReconciliationInvoiceSummary,
   type ReconciliationLine,
   type ReconciliationMatch,
 } from '@/lib/finance-admin-api';
-import { formatCentsBRL } from '@/lib/money-utils';
+import { formatCentsBRL, INVOICE_STATUS_LABEL } from '@/lib/money-utils';
 import { isApiConfiguredForClient, API_NOT_CONFIGURED_MESSAGE } from '@/lib/api-base';
 
 const CONFIDENCE_LABEL: Record<string, string> = {
@@ -33,6 +38,9 @@ const STATUS_LABEL: Record<string, string> = {
   completed: 'Concluído',
   failed: 'Falhou',
 };
+
+type LineFilter = 'todas' | 'pendentes' | 'sugeridas' | 'conciliadas';
+type LinkTab = 'faturas' | 'lancamentos';
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -51,13 +59,52 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+function formatDateBr(value: string): string {
+  const iso = value.slice(0, 10);
+  const [year, month, day] = iso.split('-');
+  if (!year || !month || !day) return value;
+  return `${day}/${month}/${year}`;
+}
+
+function competenceLabel(billingPeriod: string, dueDate: string): string {
+  if (/^\d{4}-\d{2}$/.test(billingPeriod)) {
+    const [year, month] = billingPeriod.split('-');
+    return `${month}/${year}`;
+  }
+  const [year, month] = dueDate.slice(0, 10).split('-');
+  if (year && month) return `${month}/${year}`;
+  return 'Mensalidade';
+}
+
+function boletoLabel(billingPeriod: string): string | null {
+  if (!billingPeriod.startsWith('sicoob-')) return null;
+  return `Boleto ${billingPeriod.slice('sicoob-'.length)}`;
+}
+
+function invoiceTitle(invoice: ReconciliationInvoiceSummary): string {
+  return invoice.associateName.trim() || 'Associado sem nome';
+}
+
+function guessPaymentMethod(description: string): 'pix' | 'cartao' | 'dinheiro' {
+  const text = description.toLowerCase();
+  if (text.includes('pix')) return 'pix';
+  if (text.includes('visa') || text.includes('cart') || text.includes('sipag')) return 'cartao';
+  return 'dinheiro';
+}
+
+function cashAmountCents(entry: ReconciliationCashSummary): number {
+  return Math.round(entry.valor * 100);
+}
+
 export default function FinanceiroConciliacaoPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [batches, setBatches] = useState<ReconciliationBatch[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [lines, setLines] = useState<ReconciliationLine[]>([]);
   const [matches, setMatches] = useState<ReconciliationMatch[]>([]);
-  const [openInvoices, setOpenInvoices] = useState<MembershipInvoice[]>([]);
+  const [invoices, setInvoices] = useState<ReconciliationInvoiceSummary[]>([]);
+  const [cashEntries, setCashEntries] = useState<ReconciliationCashSummary[]>([]);
+  const [categories, setCategories] = useState<CashCategoryOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [source, setSource] = useState<'ofx' | 'csv'>('ofx');
@@ -66,9 +113,17 @@ export default function FinanceiroConciliacaoPage() {
   const [sicoobAno, setSicoobAno] = useState(now.getFullYear());
   const [importingSicoob, setImportingSicoob] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [busyMatchId, setBusyMatchId] = useState<string | null>(null);
-  const [manualLineId, setManualLineId] = useState<string | null>(null);
-  const [manualInvoiceId, setManualInvoiceId] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [lineFilter, setLineFilter] = useState<LineFilter>('pendentes');
+  const [linkLineId, setLinkLineId] = useState<string | null>(null);
+  const [linkTab, setLinkTab] = useState<LinkTab>('faturas');
+  const [linkSearch, setLinkSearch] = useState('');
+  const [sameAmountOnly, setSameAmountOnly] = useState(true);
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
+  const [registerLineId, setRegisterLineId] = useState<string | null>(null);
+  const [registerCategory, setRegisterCategory] = useState('');
+  const [registerDescription, setRegisterDescription] = useState('');
+  const [registerMethod, setRegisterMethod] = useState<'pix' | 'cartao' | 'dinheiro'>('pix');
 
   const loadBatches = useCallback(async () => {
     if (!isApiConfiguredForClient()) {
@@ -91,15 +146,17 @@ export default function FinanceiroConciliacaoPage() {
   const loadDetail = useCallback(async (id: string) => {
     setError(null);
     try {
-      const [detail, invoicesOpen, invoicesOverdue] = await Promise.all([
+      const [detail, options, categoryList] = await Promise.all([
         getReconciliationDetail(id),
-        listInvoicesForAdmin({ status: 'open' }),
-        listInvoicesForAdmin({ status: 'overdue' }),
+        getReconciliationLinkOptions(id),
+        listCashCategoriesViaAdminApi().catch(() => [] as CashCategoryOption[]),
       ]);
       setSelectedId(id);
       setLines(detail.lines);
       setMatches(detail.matches);
-      setOpenInvoices([...invoicesOpen, ...invoicesOverdue]);
+      setInvoices(options.invoices);
+      setCashEntries(options.cashEntries);
+      setCategories(categoryList);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar detalhe.');
     }
@@ -111,17 +168,51 @@ export default function FinanceiroConciliacaoPage() {
 
   const matchesByLine = useMemo(() => {
     const map = new Map<string, ReconciliationMatch>();
-    for (const m of matches) {
-      if (m.status !== 'rejected') map.set(m.lineId, m);
+    for (const match of matches) {
+      if (match.status !== 'rejected') map.set(match.lineId, match);
     }
     return map;
   }, [matches]);
 
-  const invoiceById = useMemo(() => {
-    const map = new Map<string, MembershipInvoice>();
-    for (const inv of openInvoices) map.set(inv.id, inv);
-    return map;
-  }, [openInvoices]);
+  const visibleLines = useMemo(() => {
+    return lines.filter((line) => {
+      const match = matchesByLine.get(line.id);
+      if (lineFilter === 'pendentes') return !line.matched;
+      if (lineFilter === 'sugeridas') return !line.matched && match?.status === 'suggested';
+      if (lineFilter === 'conciliadas') return line.matched;
+      return true;
+    });
+  }, [lines, matchesByLine, lineFilter]);
+
+  const linkLine = lines.find((line) => line.id === linkLineId) ?? null;
+  const registerLine = lines.find((line) => line.id === registerLineId) ?? null;
+
+  const filteredInvoices = useMemo(() => {
+    const query = linkSearch.trim().toLowerCase();
+    return invoices.filter((invoice) => {
+      if (sameAmountOnly && linkLine && invoice.amountCents !== linkLine.amountCents) return false;
+      if (!query) return true;
+      const haystack = [
+        invoice.associateName,
+        competenceLabel(invoice.billingPeriod, invoice.dueDate),
+        boletoLabel(invoice.billingPeriod) ?? '',
+        formatCentsBRL(invoice.amountCents),
+        INVOICE_STATUS_LABEL[invoice.status] ?? invoice.status,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [invoices, linkSearch, sameAmountOnly, linkLine]);
+
+  const filteredCashEntries = useMemo(() => {
+    const query = linkSearch.trim().toLowerCase();
+    return cashEntries.filter((entry) => {
+      if (sameAmountOnly && linkLine && cashAmountCents(entry) !== linkLine.amountCents) return false;
+      if (!query) return true;
+      return `${entry.descricao} ${entry.categoria} ${entry.data}`.toLowerCase().includes(query);
+    });
+  }, [cashEntries, linkSearch, sameAmountOnly, linkLine]);
 
   const handleImportSicoob = async () => {
     setImportingSicoob(true);
@@ -133,7 +224,8 @@ export default function FinanceiroConciliacaoPage() {
       });
       await loadBatches();
       await loadDetail(batch.id);
-      alert(`Extrato Sicoob: ${batch.lineCount} linha(s), ${suggestionCount} sugestão(ões) de match.`);
+      setLineFilter('pendentes');
+      alert(`Extrato Sicoob: ${batch.lineCount} linha(s), ${suggestionCount} sugestão(ões).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao buscar extrato Sicoob.');
     } finally {
@@ -157,9 +249,8 @@ export default function FinanceiroConciliacaoPage() {
       });
       await loadBatches();
       await loadDetail(batch.id);
-      alert(
-        `Importado: ${batch.lineCount} linha(s), ${suggestionCount} sugestão(ões) de match.`,
-      );
+      setLineFilter('pendentes');
+      alert(`Importado: ${batch.lineCount} linha(s), ${suggestionCount} sugestão(ões).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao importar.');
     } finally {
@@ -167,48 +258,151 @@ export default function FinanceiroConciliacaoPage() {
     }
   };
 
+  const refreshSelected = async () => {
+    if (!selectedId) return;
+    await loadDetail(selectedId);
+    await loadBatches();
+  };
+
   const handleConfirm = async (match: ReconciliationMatch) => {
     if (!selectedId) return;
-    if (match.confidence === 'low') {
+    const grouped = match.invoices && match.invoices.length > 1 ? match.invoices : [];
+    if (grouped.length > 1) {
+      const names = grouped
+        .map((invoice) => `${invoiceTitle(invoice)} · ${competenceLabel(invoice.billingPeriod, invoice.dueDate)} · ${formatCentsBRL(invoice.amountCents)}`)
+        .join('\n');
       const ok = confirm(
-        'Confiança baixa — confirme apenas se tiver certeza de que o pagamento corresponde à fatura.',
+        `Este Pix será vinculado a ${grouped.length} faturas e as que estiverem em aberto serão baixadas:\n\n${names}\n\nConfirmar?`,
+      );
+      if (!ok) return;
+    } else if (match.confidence === 'low') {
+      const ok = confirm(
+        'A sugestão tem confiança baixa. Confirme só se o nome, o valor e a data baterem com a fatura.',
       );
       if (!ok) return;
     }
-    setBusyMatchId(match.id);
+    setBusyId(match.id);
     try {
       await confirmReconciliationMatchApi(selectedId, match.id);
-      await loadDetail(selectedId);
-      await loadBatches();
+      await refreshSelected();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Erro ao confirmar.');
     } finally {
-      setBusyMatchId(null);
+      setBusyId(null);
     }
   };
 
   const handleReject = async (match: ReconciliationMatch) => {
     if (!selectedId) return;
-    setBusyMatchId(match.id);
+    setBusyId(match.id);
     try {
       await rejectReconciliationMatchApi(selectedId, match.id);
       await loadDetail(selectedId);
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Erro ao rejeitar.');
     } finally {
-      setBusyMatchId(null);
+      setBusyId(null);
     }
   };
 
-  const handleManualAssign = async (lineId: string) => {
-    if (!selectedId || !manualInvoiceId) return;
+  const openLink = (lineId: string) => {
+    const line = lines.find((item) => item.id === lineId);
+    const hasExactAmount = line ? invoices.some((invoice) => invoice.amountCents === line.amountCents) : true;
+    setLinkLineId(lineId);
+    setLinkTab('faturas');
+    setLinkSearch('');
+    setSelectedInvoiceIds([]);
+    setSameAmountOnly(hasExactAmount);
+  };
+
+  const toggleInvoice = (invoiceId: string) => {
+    setSelectedInvoiceIds((current) =>
+      current.includes(invoiceId) ? current.filter((id) => id !== invoiceId) : [...current, invoiceId],
+    );
+  };
+
+  const handleLinkSelectedInvoices = async () => {
+    if (!selectedId || !linkLineId || !linkLine) return;
+    const selected = invoices.filter((invoice) => selectedInvoiceIds.includes(invoice.id));
+    if (selected.length === 0) {
+      alert('Marque as faturas que este Pix quitou.');
+      return;
+    }
+    const associates = new Set(selected.map((invoice) => invoice.associateId || invoice.associateName || invoice.id));
+    const total = selected.reduce((sum, invoice) => sum + invoice.amountCents, 0);
+    if (associates.size > 1) {
+      alert('Marque faturas do mesmo associado.');
+      return;
+    }
+    if (total !== linkLine.amountCents) {
+      alert('A soma das faturas marcadas precisa ser igual ao valor do Pix.');
+      return;
+    }
+    const linesText = selected
+      .map((invoice) => `${invoiceTitle(invoice)} · ${competenceLabel(invoice.billingPeriod, invoice.dueDate)} · ${formatCentsBRL(invoice.amountCents)}`)
+      .join('\n');
+    const ok = confirm(
+      selected.length === 1
+        ? `Vincular este Pix a:\n\n${linesText}\n\nConfirmar?`
+        : `Este Pix quita ${selected.length} faturas. As que estiverem em aberto serão baixadas:\n\n${linesText}\n\nConfirmar?`,
+    );
+    if (!ok) return;
+
+    setBusyId(linkLineId);
     try {
-      await assignManualReconciliationMatch(selectedId, lineId, manualInvoiceId);
-      setManualLineId(null);
-      setManualInvoiceId('');
-      await loadDetail(selectedId);
+      await assignManualReconciliationMatch(selectedId, linkLineId, {
+        membershipInvoiceIds: selected.map((invoice) => invoice.id),
+      });
+      setLinkLineId(null);
+      setSelectedInvoiceIds([]);
+      await refreshSelected();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro ao vincular.');
+      alert(err instanceof Error ? err.message : 'Erro ao vincular fatura.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleLinkCash = async (cashEntryId: string) => {
+    if (!selectedId || !linkLineId) return;
+    setBusyId(linkLineId);
+    try {
+      await assignManualReconciliationMatch(selectedId, linkLineId, { cashEntryId });
+      setLinkLineId(null);
+      await refreshSelected();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erro ao vincular lançamento.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openRegister = (line: ReconciliationLine) => {
+    setRegisterLineId(line.id);
+    setRegisterCategory(categories[0]?.nome ?? '');
+    setRegisterDescription(line.description);
+    setRegisterMethod(guessPaymentMethod(line.description));
+  };
+
+  const handleRegister = async () => {
+    if (!selectedId || !registerLineId) return;
+    if (!registerCategory) {
+      alert('Escolha a categoria do lançamento.');
+      return;
+    }
+    setBusyId(registerLineId);
+    try {
+      await registerReconciliationCashEntry(selectedId, registerLineId, {
+        categoria: registerCategory,
+        descricao: registerDescription,
+        metodoPagamento: registerMethod,
+      });
+      setRegisterLineId(null);
+      await refreshSelected();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erro ao registrar lançamento.');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -223,20 +417,21 @@ export default function FinanceiroConciliacaoPage() {
     }
   };
 
-  const selectedBatch = batches.find((b) => b.id === selectedId);
+  const selectedBatch = batches.find((batch) => batch.id === selectedId);
+  const pendingCount = lines.filter((line) => !line.matched).length;
+  const suggestedCount = lines.filter((line) => !line.matched && matchesByLine.get(line.id)?.status === 'suggested').length;
 
   return (
     <div className="p-6">
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Conciliação bancária</h1>
-          <p className="mt-1 text-sm text-cdl-gray-text">
-            Importe o extrato OFX/CSV ou busque o mês direto no Sicoob e confirme a baixa das mensalidades.{' '}
-            <Link href="/admin/billing/invoices" className="text-cdl-blue hover:underline">
-              Ver faturas
-            </Link>
-          </p>
-        </div>
+      <div className="mb-6">
+        <h1 className="text-2xl font-bold text-gray-900">Conciliação bancária</h1>
+        <p className="mt-1 text-sm text-cdl-gray-text">
+          Cada linha do extrato mostra o que entrou no banco. Confirme a fatura pelo nome do associado,
+          ou registre o lançamento quando não for mensalidade.{' '}
+          <Link href="/admin/billing/invoices" className="text-cdl-blue hover:underline">
+            Ver faturas
+          </Link>
+        </p>
       </div>
 
       <div className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-gray-200 bg-white p-4">
@@ -307,19 +502,19 @@ export default function FinanceiroConciliacaoPage() {
             <p className="p-4 text-sm text-gray-500">Nenhuma conciliação ainda.</p>
           ) : (
             <ul className="divide-y">
-              {batches.map((b) => (
-                <li key={b.id}>
+              {batches.map((batch) => (
+                <li key={batch.id}>
                   <button
                     type="button"
-                    onClick={() => void loadDetail(b.id)}
-                    className={`w-full px-4 py-3 text-left text-sm hover:bg-gray-50 ${selectedId === b.id ? 'bg-blue-50' : ''}`}
+                    onClick={() => void loadDetail(batch.id)}
+                    className={`w-full px-4 py-3 text-left text-sm hover:bg-gray-50 ${selectedId === batch.id ? 'bg-blue-50' : ''}`}
                   >
-                    <div className="font-medium text-gray-900">{b.fileName ?? b.id}</div>
+                    <div className="font-medium text-gray-900">{batch.fileName ?? batch.id}</div>
                     <div className="mt-1 text-xs text-gray-500">
-                      {b.source.toUpperCase()} · {STATUS_LABEL[b.status] ?? b.status} ·{' '}
-                      {b.confirmedCount}/{b.lineCount} confirmado(s)
+                      {batch.source.toUpperCase()} · {STATUS_LABEL[batch.status] ?? batch.status} ·{' '}
+                      {batch.confirmedCount}/{batch.lineCount} conferida(s)
                     </div>
-                    <div className="text-xs text-gray-400">{b.importedAt.slice(0, 10)}</div>
+                    <div className="text-xs text-gray-400">{formatDateBr(batch.importedAt)}</div>
                   </button>
                 </li>
               ))}
@@ -328,10 +523,17 @@ export default function FinanceiroConciliacaoPage() {
         </div>
 
         <div className="rounded-xl border border-gray-200 bg-white lg:col-span-2">
-          <div className="flex items-center justify-between border-b px-4 py-3">
-            <span className="text-sm font-semibold text-gray-700">
-              {selectedBatch ? selectedBatch.fileName : 'Selecione uma importação'}
-            </span>
+          <div className="flex flex-col gap-3 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="text-sm font-semibold text-gray-700">
+                {selectedBatch ? selectedBatch.fileName : 'Selecione uma importação'}
+              </div>
+              {selectedId && (
+                <p className="mt-1 text-xs text-gray-500">
+                  {pendingCount} pendente(s) · {suggestedCount} com sugestão
+                </p>
+              )}
+            </div>
             {selectedId && (
               <button
                 type="button"
@@ -343,125 +545,373 @@ export default function FinanceiroConciliacaoPage() {
             )}
           </div>
 
+          {selectedId && (
+            <div className="flex flex-wrap gap-2 border-b px-4 py-3">
+              {(
+                [
+                  ['pendentes', 'Pendentes'],
+                  ['sugeridas', 'Com sugestão'],
+                  ['conciliadas', 'Conferidas'],
+                  ['todas', 'Todas'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setLineFilter(value)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium ${
+                    lineFilter === value ? 'bg-cdl-blue text-white' : 'bg-gray-100 text-gray-700'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {!selectedId ? (
             <p className="p-4 text-sm text-gray-500">Importe um extrato ou selecione uma sessão.</p>
           ) : lines.length === 0 ? (
             <p className="p-4 text-sm text-gray-500">Sem linhas de crédito neste arquivo.</p>
+          ) : visibleLines.length === 0 ? (
+            <p className="p-4 text-sm text-gray-500">Nenhuma linha neste filtro.</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-sm">
-                <thead className="border-b bg-gray-50 text-xs uppercase text-gray-500">
-                  <tr>
-                    <th className="px-4 py-3">Data</th>
-                    <th className="px-4 py-3">Valor</th>
-                    <th className="px-4 py-3">Descrição</th>
-                    <th className="px-4 py-3">Match</th>
-                    <th className="px-4 py-3">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {lines.map((line) => {
-                    const match = matchesByLine.get(line.id);
-                    const inv = match?.membershipInvoiceId
-                      ? invoiceById.get(match.membershipInvoiceId)
-                      : undefined;
+            <ul className="divide-y">
+              {visibleLines.map((line) => {
+                const match = matchesByLine.get(line.id);
+                const matchedInvoices = match?.invoices?.length ? match.invoices : match?.invoice ? [match.invoice] : [];
+                const cashEntry = match?.cashEntry;
+                const reference = line.bankReference || line.externalReference;
 
-                    return (
-                      <tr key={line.id} className={line.matched ? 'bg-green-50/50' : undefined}>
-                        <td className="px-4 py-3 whitespace-nowrap">{line.transactionDate}</td>
-                        <td className="px-4 py-3 font-medium">{formatCentsBRL(line.amountCents)}</td>
-                        <td className="max-w-xs truncate px-4 py-3" title={line.description}>
-                          {line.description}
-                        </td>
-                        <td className="px-4 py-3">
-                          {line.matched && match?.status === 'confirmed' ? (
-                            <span className="text-green-700">Confirmado</span>
-                          ) : match ? (
-                            <span>
-                              {inv?.associateName ?? inv?.associateId ?? match.membershipInvoiceId}
-                              <br />
-                              <span className="text-xs text-gray-500">
-                                {CONFIDENCE_LABEL[match.confidence] ?? match.confidence} ·{' '}
-                                {match.status}
-                              </span>
-                            </span>
-                          ) : (
-                            <span className="text-gray-400">—</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          {line.matched ? (
-                            <span className="text-xs text-gray-500">Conciliado</span>
-                          ) : match?.status === 'suggested' ? (
-                            <div className="flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                disabled={busyMatchId === match.id}
-                                onClick={() => void handleConfirm(match)}
-                                className="text-sm font-medium text-green-700 hover:underline disabled:opacity-50"
-                              >
-                                Confirmar
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busyMatchId === match.id}
-                                onClick={() => void handleReject(match)}
-                                className="text-sm font-medium text-red-600 hover:underline disabled:opacity-50"
-                              >
-                                Rejeitar
-                              </button>
-                            </div>
-                          ) : manualLineId === line.id ? (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <select
-                                value={manualInvoiceId}
-                                onChange={(e) => setManualInvoiceId(e.target.value)}
-                                className="max-w-[180px] rounded border border-gray-300 px-2 py-1 text-xs"
-                              >
-                                <option value="">Fatura…</option>
-                                {openInvoices.map((inv) => (
-                                  <option key={inv.id} value={inv.id}>
-                                    {inv.billingPeriod} · {formatCentsBRL(inv.amountCents)}
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                onClick={() => void handleManualAssign(line.id)}
-                                className="text-xs font-medium text-cdl-blue hover:underline"
-                              >
-                                Vincular
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setManualLineId(null);
-                                  setManualInvoiceId('');
-                                }}
-                                className="text-xs text-gray-500"
-                              >
-                                Cancelar
-                              </button>
-                            </div>
-                          ) : (
+                return (
+                  <li key={line.id} className={`px-4 py-4 ${line.matched ? 'bg-green-50/60' : ''}`}>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                          <span>{formatDateBr(line.transactionDate)}</span>
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">
+                            Entrada
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-medium ${
+                              line.matched ? 'bg-green-100 text-green-800' : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {line.matched ? 'Conferida' : match?.status === 'suggested' ? 'Sugestão' : 'Pendente'}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-sm font-medium text-gray-900">{line.description}</p>
+                        {reference && (
+                          <p className="mt-1 text-xs text-gray-500">Referência do banco: {reference}</p>
+                        )}
+                      </div>
+                      <div className="shrink-0 text-base font-semibold text-emerald-800">
+                        {formatCentsBRL(line.amountCents)}
+                      </div>
+                    </div>
+
+                    {matchedInvoices.length > 0 && (
+                      <div className="mt-3 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-gray-800">
+                        <div className="font-medium">
+                          {matchedInvoices.length > 1
+                            ? `${invoiceTitle(matchedInvoices[0]!)} · ${matchedInvoices.length} mensalidades neste Pix`
+                            : invoiceTitle(matchedInvoices[0]!)}
+                        </div>
+                        <ul className="mt-2 space-y-1">
+                          {matchedInvoices.map((invoice) => (
+                            <li key={invoice.id} className="text-xs text-gray-600">
+                              Mensalidade {competenceLabel(invoice.billingPeriod, invoice.dueDate)}
+                              {boletoLabel(invoice.billingPeriod) ? ` · ${boletoLabel(invoice.billingPeriod)}` : ''}
+                              {' · '}
+                              vence {formatDateBr(invoice.dueDate)}
+                              {' · '}
+                              {formatCentsBRL(invoice.amountCents)}
+                              {' · '}
+                              {INVOICE_STATUS_LABEL[invoice.status] ?? invoice.status}
+                              {invoice.paidAt ? ` em ${formatDateBr(invoice.paidAt)}` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                        {match && match.status === 'suggested' && (
+                          <div className="mt-1 text-xs text-gray-500">
+                            Confiança {CONFIDENCE_LABEL[match.confidence] ?? match.confidence}
+                            {matchedInvoices.length > 1 ? ' · a baixa só acontece depois da confirmação' : ''}
+                          </div>
+                        )}
+                        {matchedInvoices.some((invoice) => invoice.status === 'paid') && match?.status === 'suggested' && (
+                          <p className="mt-1 text-xs text-gray-600">
+                            Fatura já paga no sistema só é conferida. A baixa não se repete.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {cashEntry && (
+                      <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm">
+                        <div className="font-medium text-gray-900">{cashEntry.descricao}</div>
+                        <div className="mt-1 text-xs text-gray-600">
+                          Livro-caixa · {cashEntry.categoria} · {cashEntry.data} ·{' '}
+                          {cashEntry.valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                        </div>
+                      </div>
+                    )}
+
+                    {!line.matched && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {match?.status === 'suggested' && (match.membershipInvoiceId || (match.invoices && match.invoices.length > 0)) && (
+                          <>
                             <button
                               type="button"
-                              onClick={() => setManualLineId(line.id)}
-                              className="text-sm font-medium text-cdl-blue hover:underline"
+                              disabled={busyId === match.id}
+                              onClick={() => void handleConfirm(match)}
+                              className="rounded-lg bg-green-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
                             >
-                              Vincular manual
+                              {matchedInvoices.length > 1 ? `Confirmar as ${matchedInvoices.length} faturas` : 'Confirmar esta fatura'}
                             </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                            <button
+                              type="button"
+                              disabled={busyId === match.id}
+                              onClick={() => void handleReject(match)}
+                              className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50"
+                            >
+                              Não é esta
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openLink(line.id)}
+                          className="rounded-lg border border-cdl-blue px-3 py-2 text-sm font-medium text-cdl-blue"
+                        >
+                          Vincular a um registro
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openRegister(line)}
+                          className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700"
+                        >
+                          Registrar lançamento
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
       </div>
+
+      {linkLine && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 p-4 sm:items-center">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-hidden rounded-xl bg-white shadow-xl">
+            <div className="border-b px-4 py-3">
+              <h2 className="text-base font-semibold text-gray-900">Vincular linha do extrato</h2>
+              <p className="mt-1 text-sm text-gray-600">
+                {formatDateBr(linkLine.transactionDate)} · {formatCentsBRL(linkLine.amountCents)}
+              </p>
+              <p className="mt-1 text-sm text-gray-800">{linkLine.description}</p>
+            </div>
+            <div className="flex gap-2 px-4 pt-3">
+              <button
+                type="button"
+                onClick={() => setLinkTab('faturas')}
+                className={`rounded-full px-3 py-1 text-xs font-medium ${linkTab === 'faturas' ? 'bg-cdl-blue text-white' : 'bg-gray-100'}`}
+              >
+                Faturas
+              </button>
+              <button
+                type="button"
+                onClick={() => setLinkTab('lancamentos')}
+                className={`rounded-full px-3 py-1 text-xs font-medium ${linkTab === 'lancamentos' ? 'bg-cdl-blue text-white' : 'bg-gray-100'}`}
+              >
+                Livro-caixa
+              </button>
+            </div>
+            <div className="space-y-3 px-4 py-3">
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-medium text-gray-600">Buscar por nome</span>
+                <input
+                  value={linkSearch}
+                  onChange={(e) => setLinkSearch(e.target.value)}
+                  placeholder="Nome do associado ou descrição"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={sameAmountOnly}
+                  onChange={(e) => setSameAmountOnly(e.target.checked)}
+                />
+                Mostrar só o mesmo valor desta linha
+              </label>
+              {linkTab === 'faturas' && (
+                <p className="text-xs text-gray-500">
+                  Se o associado pagou várias mensalidades num Pix só, desmarque o filtro de valor, busque o nome e marque as faturas. A soma precisa fechar com {formatCentsBRL(linkLine.amountCents)}.
+                </p>
+              )}
+            </div>
+            <div className="max-h-[45vh] overflow-y-auto border-t">
+              {linkTab === 'faturas' ? (
+                filteredInvoices.length === 0 ? (
+                  <p className="p-4 text-sm text-gray-500">Nenhuma fatura encontrada. Desmarque o filtro de valor ou busque outro nome.</p>
+                ) : (
+                  <ul className="divide-y">
+                    {filteredInvoices.map((invoice) => {
+                      const checked = selectedInvoiceIds.includes(invoice.id);
+                      return (
+                        <li key={invoice.id}>
+                          <label className="flex cursor-pointer items-start gap-3 px-4 py-3 hover:bg-blue-50">
+                            <input
+                              type="checkbox"
+                              className="mt-1"
+                              checked={checked}
+                              disabled={busyId === linkLine.id}
+                              onChange={() => toggleInvoice(invoice.id)}
+                            />
+                            <span>
+                              <span className="block font-medium text-gray-900">{invoiceTitle(invoice)}</span>
+                              <span className="mt-1 block text-xs text-gray-600">
+                                Mensalidade {competenceLabel(invoice.billingPeriod, invoice.dueDate)}
+                                {boletoLabel(invoice.billingPeriod) ? ` · ${boletoLabel(invoice.billingPeriod)}` : ''}
+                                {' · '}
+                                vence {formatDateBr(invoice.dueDate)}
+                                {' · '}
+                                {formatCentsBRL(invoice.amountCents)}
+                                {' · '}
+                                {INVOICE_STATUS_LABEL[invoice.status] ?? invoice.status}
+                              </span>
+                              {invoice.status === 'paid' && (
+                                <span className="mt-1 block text-xs text-gray-500">Já paga: o vínculo só confere o extrato.</span>
+                              )}
+                            </span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )
+              ) : filteredCashEntries.length === 0 ? (
+                <p className="p-4 text-sm text-gray-500">Nenhum lançamento com esse valor. Você pode registrar um novo.</p>
+              ) : (
+                <ul className="divide-y">
+                  {filteredCashEntries.map((entry) => (
+                    <li key={entry.id}>
+                      <button
+                        type="button"
+                        disabled={busyId === linkLine.id}
+                        onClick={() => void handleLinkCash(entry.id)}
+                        className="w-full px-4 py-3 text-left hover:bg-blue-50 disabled:opacity-50"
+                      >
+                        <div className="font-medium text-gray-900">{entry.descricao}</div>
+                        <div className="mt-1 text-xs text-gray-600">
+                          {entry.categoria} · {entry.data} ·{' '}
+                          {entry.valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="flex flex-col gap-2 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-gray-600">
+                {linkTab === 'faturas'
+                  ? `${selectedInvoiceIds.length} fatura(s) · soma ${formatCentsBRL(
+                      invoices
+                        .filter((invoice) => selectedInvoiceIds.includes(invoice.id))
+                        .reduce((sum, invoice) => sum + invoice.amountCents, 0),
+                    )} de ${formatCentsBRL(linkLine.amountCents)}`
+                  : 'Escolha um lançamento já existente ou feche e registre um novo.'}
+              </p>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setLinkLineId(null)} className="text-sm text-gray-600">
+                  Fechar
+                </button>
+                {linkTab === 'faturas' && (
+                  <button
+                    type="button"
+                    disabled={busyId === linkLine.id || selectedInvoiceIds.length === 0}
+                    onClick={() => void handleLinkSelectedInvoices()}
+                    className="rounded-lg bg-cdl-blue px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+                  >
+                    Vincular e conferir
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {registerLine && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 p-4 sm:items-center">
+          <div className="w-full max-w-lg rounded-xl bg-white p-4 shadow-xl">
+            <h2 className="text-base font-semibold text-gray-900">Registrar lançamento</h2>
+            <p className="mt-1 text-sm text-gray-600">
+              {formatDateBr(registerLine.transactionDate)} · {formatCentsBRL(registerLine.amountCents)} · entrada no livro-caixa
+            </p>
+            <label className="mt-4 block text-sm">
+              <span className="mb-1 block text-xs font-medium text-gray-600">Descrição</span>
+              <input
+                value={registerDescription}
+                onChange={(e) => setRegisterDescription(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="mt-3 block text-sm">
+              <span className="mb-1 block text-xs font-medium text-gray-600">Categoria</span>
+              <select
+                value={registerCategory}
+                onChange={(e) => setRegisterCategory(e.target.value)}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              >
+                <option value="">Selecione</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.nome}>
+                    {category.nome}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {categories.length === 0 && (
+              <p className="mt-2 text-xs text-amber-800">
+                Cadastre uma categoria no{' '}
+                <Link href="/admin/livro-caixa/categorias" className="underline">
+                  livro-caixa
+                </Link>{' '}
+                antes de registrar.
+              </p>
+            )}
+            <label className="mt-3 block text-sm">
+              <span className="mb-1 block text-xs font-medium text-gray-600">Forma de recebimento</span>
+              <select
+                value={registerMethod}
+                onChange={(e) => setRegisterMethod(e.target.value as 'pix' | 'cartao' | 'dinheiro')}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              >
+                <option value="pix">Pix</option>
+                <option value="cartao">Cartão</option>
+                <option value="dinheiro">Dinheiro</option>
+              </select>
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setRegisterLineId(null)} className="px-3 py-2 text-sm text-gray-600">
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={busyId === registerLine.id || !registerCategory}
+                onClick={() => void handleRegister()}
+                className="btn-primary disabled:opacity-50"
+              >
+                Salvar e conferir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

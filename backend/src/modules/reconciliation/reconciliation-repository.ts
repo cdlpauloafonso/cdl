@@ -214,28 +214,88 @@ export async function createManualMatch(input: {
   tenantId: string;
   reconciliationId: string;
   lineId: string;
-  membershipInvoiceId: string;
+  membershipInvoiceId?: string;
+  membershipInvoiceIds?: string[];
+  cashEntryId?: string;
   paymentChargeId?: string;
   userId: string;
+  status?: 'suggested' | 'confirmed';
 }): Promise<FirestoreReconciliationMatchDoc> {
   const db = getAdminFirestore();
   if (!db) throw new Error('Firebase Admin não configurado.');
 
+  const status = input.status ?? 'suggested';
   const ref = db.collection(MATCHES).doc();
   const doc: Omit<FirestoreReconciliationMatchDoc, 'id'> = {
     tenantId: input.tenantId,
     reconciliationId: input.reconciliationId,
     lineId: input.lineId,
     membershipInvoiceId: input.membershipInvoiceId,
+    membershipInvoiceIds: input.membershipInvoiceIds,
+    cashEntryId: input.cashEntryId,
     paymentChargeId: input.paymentChargeId,
     confidence: 'manual',
     matchedBy: 'user',
-    status: 'suggested',
+    status,
+    confirmedBy: status === 'confirmed' ? input.userId : undefined,
+    confirmedAt: status === 'confirmed' ? new Date().toISOString() : undefined,
     created_at: admin.firestore.FieldValue.serverTimestamp(),
     updated_at: admin.firestore.FieldValue.serverTimestamp(),
   };
   await ref.set(omitUndefinedFields(doc as Record<string, unknown>));
   return { id: ref.id, ...doc };
+}
+
+export async function listConfirmedTargets(tenantId: string): Promise<{
+  invoiceIds: Set<string>;
+  cashEntryIds: Set<string>;
+}> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+
+  const snap = await db.collection(MATCHES).where('tenantId', '==', tenantId).get();
+  const invoiceIds = new Set<string>();
+  const cashEntryIds = new Set<string>();
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (data.status !== 'confirmed') continue;
+    const invoiceId = String(data.membershipInvoiceId ?? '').trim();
+    const grouped = Array.isArray(data.membershipInvoiceIds) ? data.membershipInvoiceIds : [];
+    const cashEntryId = String(data.cashEntryId ?? '').trim();
+    if (invoiceId) invoiceIds.add(invoiceId);
+    for (const groupedId of grouped) {
+      const id = String(groupedId ?? '').trim();
+      if (id) invoiceIds.add(id);
+    }
+    if (cashEntryId) cashEntryIds.add(cashEntryId);
+  }
+  return { invoiceIds, cashEntryIds };
+}
+
+export async function deleteSuggestedMatchesForLine(
+  tenantId: string,
+  reconciliationId: string,
+  lineId: string,
+): Promise<void> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+
+  const snap = await db
+    .collection(MATCHES)
+    .where('tenantId', '==', tenantId)
+    .where('reconciliationId', '==', reconciliationId)
+    .get();
+
+  const batch = db.batch();
+  let count = 0;
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (data.lineId === lineId && data.status === 'suggested') {
+      batch.delete(doc.ref);
+      count += 1;
+    }
+  }
+  if (count > 0) await batch.commit();
 }
 
 export async function updateMatchStatus(
