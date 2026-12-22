@@ -40,6 +40,11 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 type LineFilter = 'todas' | 'pendentes' | 'sugeridas' | 'conciliadas';
+type DirectionFilter = 'todas' | 'entradas' | 'saidas';
+
+function isDebitLine(line: ReconciliationLine): boolean {
+  return line.direction === 'debit';
+}
 type LinkTab = 'faturas' | 'lancamentos';
 
 function fileToBase64(file: File): Promise<string> {
@@ -109,12 +114,20 @@ export default function FinanceiroConciliacaoPage() {
   const [importing, setImporting] = useState(false);
   const [source, setSource] = useState<'ofx' | 'csv'>('ofx');
   const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const [sicoobModo, setSicoobModo] = useState<'mes' | 'dia' | 'periodo'>('mes');
   const [sicoobMes, setSicoobMes] = useState(now.getMonth() + 1);
   const [sicoobAno, setSicoobAno] = useState(now.getFullYear());
+  const [sicoobDia, setSicoobDia] = useState(todayIso);
+  const [sicoobDe, setSicoobDe] = useState(todayIso);
+  const [sicoobAte, setSicoobAte] = useState(todayIso);
+  const [lineDateFrom, setLineDateFrom] = useState('');
+  const [lineDateTo, setLineDateTo] = useState('');
   const [importingSicoob, setImportingSicoob] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [lineFilter, setLineFilter] = useState<LineFilter>('pendentes');
+  const [directionFilter, setDirectionFilter] = useState<DirectionFilter>('todas');
   const [linkLineId, setLinkLineId] = useState<string | null>(null);
   const [linkTab, setLinkTab] = useState<LinkTab>('faturas');
   const [linkSearch, setLinkSearch] = useState('');
@@ -177,12 +190,17 @@ export default function FinanceiroConciliacaoPage() {
   const visibleLines = useMemo(() => {
     return lines.filter((line) => {
       const match = matchesByLine.get(line.id);
+      const lineDate = line.transactionDate.slice(0, 10);
+      if (lineDateFrom && lineDate < lineDateFrom) return false;
+      if (lineDateTo && lineDate > lineDateTo) return false;
+      if (directionFilter === 'entradas' && isDebitLine(line)) return false;
+      if (directionFilter === 'saidas' && !isDebitLine(line)) return false;
       if (lineFilter === 'pendentes') return !line.matched;
       if (lineFilter === 'sugeridas') return !line.matched && match?.status === 'suggested';
       if (lineFilter === 'conciliadas') return line.matched;
       return true;
     });
-  }, [lines, matchesByLine, lineFilter]);
+  }, [lines, matchesByLine, lineFilter, directionFilter, lineDateFrom, lineDateTo]);
 
   const linkLine = lines.find((line) => line.id === linkLineId) ?? null;
   const registerLine = lines.find((line) => line.id === registerLineId) ?? null;
@@ -209,19 +227,35 @@ export default function FinanceiroConciliacaoPage() {
     const query = linkSearch.trim().toLowerCase();
     return cashEntries.filter((entry) => {
       if (sameAmountOnly && linkLine && cashAmountCents(entry) !== linkLine.amountCents) return false;
+      if (linkLine && entry.tipo !== (isDebitLine(linkLine) ? 'saida' : 'entrada')) return false;
       if (!query) return true;
       return `${entry.descricao} ${entry.categoria} ${entry.data}`.toLowerCase().includes(query);
     });
   }, [cashEntries, linkSearch, sameAmountOnly, linkLine]);
 
   const handleImportSicoob = async () => {
+    if (sicoobModo === 'dia' && !sicoobDia) {
+      setError('Informe o dia do extrato.');
+      return;
+    }
+    if (sicoobModo === 'periodo' && (!sicoobDe || !sicoobAte)) {
+      setError('Informe o período do extrato.');
+      return;
+    }
+    if (sicoobModo === 'periodo' && sicoobDe > sicoobAte) {
+      setError('A data inicial não pode ser depois da data final.');
+      return;
+    }
     setImportingSicoob(true);
     setError(null);
     try {
-      const { batch, suggestionCount } = await importSicoobStatement({
-        mes: sicoobMes,
-        ano: sicoobAno,
-      });
+      const { batch, suggestionCount } = await importSicoobStatement(
+        sicoobModo === 'mes'
+          ? { mes: sicoobMes, ano: sicoobAno }
+          : sicoobModo === 'dia'
+            ? { dataInicio: sicoobDia, dataFim: sicoobDia }
+            : { dataInicio: sicoobDe, dataFim: sicoobAte },
+      );
       await loadBatches();
       await loadDetail(batch.id);
       setLineFilter('pendentes');
@@ -309,7 +343,7 @@ export default function FinanceiroConciliacaoPage() {
     const line = lines.find((item) => item.id === lineId);
     const hasExactAmount = line ? invoices.some((invoice) => invoice.amountCents === line.amountCents) : true;
     setLinkLineId(lineId);
-    setLinkTab('faturas');
+    setLinkTab(line && isDebitLine(line) ? 'lancamentos' : 'faturas');
     setLinkSearch('');
     setSelectedInvoiceIds([]);
     setSameAmountOnly(hasExactAmount);
@@ -426,8 +460,8 @@ export default function FinanceiroConciliacaoPage() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-gray-900">Conciliação bancária</h1>
         <p className="mt-1 text-sm text-cdl-gray-text">
-          Cada linha do extrato mostra o que entrou no banco. Confirme a fatura pelo nome do associado,
-          ou registre o lançamento quando não for mensalidade.{' '}
+          Cada linha do extrato mostra se o valor entrou ou saiu do banco. Crédito de mensalidade se confirma pelo nome do associado.
+          Débito e demais lançamentos seguem para o livro-caixa.{' '}
           <Link href="/admin/billing/invoices" className="text-cdl-blue hover:underline">
             Ver faturas
           </Link>
@@ -457,27 +491,76 @@ export default function FinanceiroConciliacaoPage() {
         </button>
         <div className="flex flex-wrap items-end gap-2 border-l border-gray-200 pl-3">
           <div>
-            <label className="block text-xs font-medium text-gray-600">Mês Sicoob</label>
-            <input
-              type="number"
-              min={1}
-              max={12}
-              value={sicoobMes}
-              onChange={(e) => setSicoobMes(Number(e.target.value))}
-              className="mt-1 w-20 rounded-lg border border-gray-300 px-3 py-2 text-sm"
-            />
+            <label className="block text-xs font-medium text-gray-600">Consulta Sicoob</label>
+            <select
+              value={sicoobModo}
+              onChange={(e) => setSicoobModo(e.target.value as 'mes' | 'dia' | 'periodo')}
+              className="mt-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            >
+              <option value="mes">Mês</option>
+              <option value="dia">Dia</option>
+              <option value="periodo">Período</option>
+            </select>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-600">Ano</label>
-            <input
-              type="number"
-              min={2000}
-              max={2100}
-              value={sicoobAno}
-              onChange={(e) => setSicoobAno(Number(e.target.value))}
-              className="mt-1 w-24 rounded-lg border border-gray-300 px-3 py-2 text-sm"
-            />
-          </div>
+          {sicoobModo === 'mes' && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-gray-600">Mês</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={12}
+                  value={sicoobMes}
+                  onChange={(e) => setSicoobMes(Number(e.target.value))}
+                  className="mt-1 w-20 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-600">Ano</label>
+                <input
+                  type="number"
+                  min={2000}
+                  max={2100}
+                  value={sicoobAno}
+                  onChange={(e) => setSicoobAno(Number(e.target.value))}
+                  className="mt-1 w-24 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </>
+          )}
+          {sicoobModo === 'dia' && (
+            <div>
+              <label className="block text-xs font-medium text-gray-600">Dia</label>
+              <input
+                type="date"
+                value={sicoobDia}
+                onChange={(e) => setSicoobDia(e.target.value)}
+                className="mt-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              />
+            </div>
+          )}
+          {sicoobModo === 'periodo' && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-gray-600">De</label>
+                <input
+                  type="date"
+                  value={sicoobDe}
+                  onChange={(e) => setSicoobDe(e.target.value)}
+                  className="mt-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-600">Até</label>
+                <input
+                  type="date"
+                  value={sicoobAte}
+                  onChange={(e) => setSicoobAte(e.target.value)}
+                  className="mt-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </>
+          )}
           <button
             type="button"
             disabled={importing || importingSicoob || !isApiConfiguredForClient()}
@@ -566,13 +649,49 @@ export default function FinanceiroConciliacaoPage() {
                   {label}
                 </button>
               ))}
+              {(
+                [
+                  ['todas', 'Entradas e saídas'],
+                  ['entradas', 'Entradas'],
+                  ['saidas', 'Saídas'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setDirectionFilter(value)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium ${
+                    directionFilter === value ? 'bg-gray-800 text-white' : 'bg-gray-100 text-gray-700'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+              <label className="ml-auto flex items-center gap-2 text-xs text-gray-600">
+                De
+                <input
+                  type="date"
+                  value={lineDateFrom}
+                  onChange={(e) => setLineDateFrom(e.target.value)}
+                  className="rounded border border-gray-300 px-2 py-1"
+                />
+              </label>
+              <label className="flex items-center gap-2 text-xs text-gray-600">
+                Até
+                <input
+                  type="date"
+                  value={lineDateTo}
+                  onChange={(e) => setLineDateTo(e.target.value)}
+                  className="rounded border border-gray-300 px-2 py-1"
+                />
+              </label>
             </div>
           )}
 
           {!selectedId ? (
             <p className="p-4 text-sm text-gray-500">Importe um extrato ou selecione uma sessão.</p>
           ) : lines.length === 0 ? (
-            <p className="p-4 text-sm text-gray-500">Sem linhas de crédito neste arquivo.</p>
+            <p className="p-4 text-sm text-gray-500">Sem linhas neste arquivo.</p>
           ) : visibleLines.length === 0 ? (
             <p className="p-4 text-sm text-gray-500">Nenhuma linha neste filtro.</p>
           ) : (
@@ -589,8 +708,12 @@ export default function FinanceiroConciliacaoPage() {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
                           <span>{formatDateBr(line.transactionDate)}</span>
-                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">
-                            Entrada
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-medium ${
+                              isDebitLine(line) ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-800'
+                            }`}
+                          >
+                            {isDebitLine(line) ? 'Saída' : 'Entrada'}
                           </span>
                           <span
                             className={`rounded-full px-2 py-0.5 font-medium ${
@@ -605,7 +728,8 @@ export default function FinanceiroConciliacaoPage() {
                           <p className="mt-1 text-xs text-gray-500">Referência do banco: {reference}</p>
                         )}
                       </div>
-                      <div className="shrink-0 text-base font-semibold text-emerald-800">
+                      <div className={`shrink-0 text-base font-semibold ${isDebitLine(line) ? 'text-rose-800' : 'text-emerald-800'}`}>
+                        {isDebitLine(line) ? '− ' : ''}
                         {formatCentsBRL(line.amountCents)}
                       </div>
                     </div>
@@ -683,7 +807,7 @@ export default function FinanceiroConciliacaoPage() {
                           onClick={() => openLink(line.id)}
                           className="rounded-lg border border-cdl-blue px-3 py-2 text-sm font-medium text-cdl-blue"
                         >
-                          Vincular a um registro
+                          {isDebitLine(line) ? 'Vincular saída' : 'Vincular a um registro'}
                         </button>
                         <button
                           type="button"
@@ -708,11 +832,12 @@ export default function FinanceiroConciliacaoPage() {
             <div className="border-b px-4 py-3">
               <h2 className="text-base font-semibold text-gray-900">Vincular linha do extrato</h2>
               <p className="mt-1 text-sm text-gray-600">
-                {formatDateBr(linkLine.transactionDate)} · {formatCentsBRL(linkLine.amountCents)}
+                {formatDateBr(linkLine.transactionDate)} · {isDebitLine(linkLine) ? 'Saída' : 'Entrada'} · {formatCentsBRL(linkLine.amountCents)}
               </p>
               <p className="mt-1 text-sm text-gray-800">{linkLine.description}</p>
             </div>
             <div className="flex gap-2 px-4 pt-3">
+              {!isDebitLine(linkLine) && (
               <button
                 type="button"
                 onClick={() => setLinkTab('faturas')}
@@ -720,6 +845,7 @@ export default function FinanceiroConciliacaoPage() {
               >
                 Faturas
               </button>
+              )}
               <button
                 type="button"
                 onClick={() => setLinkTab('lancamentos')}
@@ -850,7 +976,8 @@ export default function FinanceiroConciliacaoPage() {
           <div className="w-full max-w-lg rounded-xl bg-white p-4 shadow-xl">
             <h2 className="text-base font-semibold text-gray-900">Registrar lançamento</h2>
             <p className="mt-1 text-sm text-gray-600">
-              {formatDateBr(registerLine.transactionDate)} · {formatCentsBRL(registerLine.amountCents)} · entrada no livro-caixa
+              {formatDateBr(registerLine.transactionDate)} · {formatCentsBRL(registerLine.amountCents)} ·{' '}
+              {isDebitLine(registerLine) ? 'saída' : 'entrada'} no livro-caixa
             </p>
             <label className="mt-4 block text-sm">
               <span className="mb-1 block text-xs font-medium text-gray-600">Descrição</span>

@@ -102,8 +102,10 @@ export async function listReconciliationBatches(): Promise<ReconciliationBatch[]
 }
 
 export async function importSicoobStatement(input: {
-  mes: number;
-  ano: number;
+  mes?: number;
+  ano?: number;
+  dataInicio?: string;
+  dataFim?: string;
 }): Promise<{ batch: ReconciliationBatch; suggestionCount: number }> {
   const res = await financeFetch('/reconciliations/import-sicoob', {
     method: 'POST',

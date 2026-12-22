@@ -61,6 +61,10 @@ Prioridade decrescente:
 4. **Um Pix que soma várias mensalidades** do mesmo associado, quando o nome ou o CNPJ aparece na descrição e existe um único conjunto cuja soma fecha com a linha → `medium`. A baixa das faturas só acontece depois da confirmação.
 5. Demais → o operador busca pelo nome, marca as faturas cuja soma fecha com o Pix, vincula um lançamento do livro-caixa ou registra um lançamento novo
 
+A consulta do extrato Sicoob aceita mês, um dia ou um período. Período que atravessa o mês é buscado em fatias, porque a API consulta um mês por vez.
+
+O Sicoob informa o valor sempre positivo. A importação lê o tipo do lançamento (`CREDITO` ou `DEBITO`) e grava a linha como entrada ou saída. Sugestão de fatura vale só para entrada. Saída se confere com o livro-caixa.
+
 Fatura já paga pode ser vinculada só para conferir o extrato. A baixa não é repetida.
 
 Nunca baixar automaticamente com confidence `low` sem config tenant explícita.

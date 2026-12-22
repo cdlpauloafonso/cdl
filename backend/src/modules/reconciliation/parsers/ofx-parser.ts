@@ -13,13 +13,19 @@ function parseOfxDate(raw: string): string | null {
   return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`;
 }
 
-function parseOfxAmount(raw: string): number | null {
+function parseOfxSignedCents(raw: string): number | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   // OFX usa decimal americano (150.00), não BR (150,00)
   const val = parseFloat(trimmed.replace(/[^\d.-]/g, ''));
-  if (!Number.isFinite(val)) return null;
-  return Math.round(Math.abs(val) * 100);
+  if (!Number.isFinite(val) || val === 0) return null;
+  return Math.round(val * 100);
+}
+
+function ofxDirection(trnType: string, signedCents: number): 'credit' | 'debit' {
+  if (trnType === 'DEBIT' || trnType === 'DEBITO') return 'debit';
+  if (trnType === 'CREDIT' || trnType === 'DEP' || trnType === 'CREDITO') return 'credit';
+  return signedCents < 0 ? 'debit' : 'credit';
 }
 
 function extractTag(block: string, tag: string): string {
@@ -58,7 +64,7 @@ export function decodeOfxBuffer(buffer: Buffer): string {
 
 /**
  * Parser OFX simplificado (SGML/XML) — extrato bancário.
- * Importa apenas créditos (entradas).
+ * Importa créditos e débitos, cada um com a direção do lançamento.
  */
 export function parseOfxStatement(text: string): ParsedOfxStatement {
   const normalized = text.replace(/\r\n/g, '\n');
@@ -71,15 +77,8 @@ export function parseOfxStatement(text: string): ParsedOfxStatement {
     const segment = block.split(/<\/STMTTRN>/i)[0] ?? block;
     const trnType = extractTag(segment, 'TRNTYPE').toUpperCase();
     const amountRaw = extractTag(segment, 'TRNAMT');
-    const amountCents = parseOfxAmount(amountRaw);
-    if (amountCents == null || amountCents <= 0) continue;
-
-    const isCredit =
-      trnType === 'CREDIT' ||
-      trnType === 'DEP' ||
-      trnType === 'XFER' ||
-      (!trnType && !amountRaw.startsWith('-'));
-    if (!isCredit && amountRaw.startsWith('-')) continue;
+    const signedCents = parseOfxSignedCents(amountRaw);
+    if (signedCents == null) continue;
 
     const dateRaw = extractTag(segment, 'DTPOSTED') || extractTag(segment, 'DTUSER');
     const transactionDate = parseOfxDate(dateRaw);
@@ -87,17 +86,18 @@ export function parseOfxStatement(text: string): ParsedOfxStatement {
 
     const memo = extractTag(segment, 'MEMO');
     const name = extractTag(segment, 'NAME');
-    const description = buildDescription(memo, name) || extractTag(segment, 'CHECKNUM') || 'Crédito';
+    const description = buildDescription(memo, name) || extractTag(segment, 'CHECKNUM') || 'Lançamento';
 
     const fitId = usefulRef(extractTag(segment, 'FITID'));
     const checkNum = usefulRef(extractTag(segment, 'CHECKNUM'));
 
     lines.push({
       transactionDate,
-      amountCents,
+      amountCents: Math.abs(signedCents),
       description,
       bankReference: fitId || checkNum,
       externalReference: checkNum || fitId,
+      direction: ofxDirection(trnType, signedCents),
     });
   }
 

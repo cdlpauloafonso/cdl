@@ -45,7 +45,7 @@ async function persistImportedLines(input: {
   parsed: ParsedStatementLine[];
 }) {
   if (input.parsed.length === 0) {
-    throw new Error('Nenhuma linha de crédito encontrada no extrato.');
+    throw new Error('Nenhuma linha encontrada no extrato.');
   }
 
   const { batch, lines } = await createReconciliationBatch({
@@ -323,6 +323,9 @@ export async function assignManualMatch(input: {
   if (invoiceIds.length > 0 && cashEntryId) {
     throw new Error('Vincule a linha a uma fatura ou a um lançamento, não aos dois.');
   }
+  if (line.direction === 'debit' && invoiceIds.length > 0) {
+    throw new Error('Saída do extrato não baixa mensalidade. Vincule um lançamento do livro-caixa.');
+  }
 
   const reconciled = await listConfirmedTargets(input.tenantId);
 
@@ -348,6 +351,14 @@ export async function assignManualMatch(input: {
     if (!entry) throw new Error('Lançamento não encontrado.');
     if (reconciled.cashEntryIds.has(entry.id)) {
       throw new Error('Esse lançamento já está vinculado a outra linha do extrato.');
+    }
+    const expected = line.direction === 'debit' ? 'saida' : 'entrada';
+    if (entry.tipo !== expected) {
+      throw new Error(
+        line.direction === 'debit'
+          ? 'Saída do extrato só confere com lançamento de saída.'
+          : 'Entrada do extrato só confere com lançamento de entrada.',
+      );
     }
   }
 

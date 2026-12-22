@@ -5,6 +5,9 @@ import type { ParsedStatementLine } from '../../modules/reconciliation/types.js'
 export type SicoobExtratoTransacao = {
   transactionId?: string;
   tipo?: string;
+  tipoTransacao?: string;
+  tipoLancamento?: string;
+  creditDebitType?: string;
   valor?: number | string;
   data?: string;
   dataLote?: string;
@@ -32,12 +35,64 @@ export function parseSicoobExtratoPeriod(mes: number, ano: number): { mes: numbe
   return { mes, ano };
 }
 
+export type SicoobExtratoSlice = {
+  mes: number;
+  ano: number;
+  diaInicial: number;
+  diaFinal: number;
+};
+
+function parseIsoDate(value: string): { ano: number; mes: number; dia: number } {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) throw new Error('Informe o período no formato AAAA-MM-DD.');
+  const ano = Number(match[1]);
+  const mes = Number(match[2]);
+  const dia = Number(match[3]);
+  parseSicoobExtratoPeriod(mes, ano);
+  const lastDay = daysInMonth(mes, ano);
+  if (dia < 1 || dia > lastDay) throw new Error('Informe um dia válido para o período.');
+  return { ano, mes, dia };
+}
+
+/** O Sicoob consulta um mês por vez; um período maior vira uma fatia por mês. */
+export function splitSicoobExtratoRange(dataInicio: string, dataFim: string): SicoobExtratoSlice[] {
+  const start = parseIsoDate(dataInicio);
+  const end = parseIsoDate(dataFim);
+  const startKey = `${dataInicio.slice(0, 10)}`;
+  const endKey = `${dataFim.slice(0, 10)}`;
+  if (startKey > endKey) throw new Error('O período inicial não pode ser depois do período final.');
+
+  const slices: SicoobExtratoSlice[] = [];
+  let ano = start.ano;
+  let mes = start.mes;
+  while (ano < end.ano || (ano === end.ano && mes <= end.mes)) {
+    const diaInicial = ano === start.ano && mes === start.mes ? start.dia : 1;
+    const diaFinal = ano === end.ano && mes === end.mes ? end.dia : daysInMonth(mes, ano);
+    slices.push({ mes, ano, diaInicial, diaFinal });
+    mes += 1;
+    if (mes > 12) {
+      mes = 1;
+      ano += 1;
+    }
+  }
+  return slices;
+}
+
+export function sicoobExtratoFileName(slices: SicoobExtratoSlice[]): string {
+  const first = slices[0];
+  const last = slices[slices.length - 1];
+  if (!first || !last) return 'sicoob-extrato';
+  const start = `${first.ano}-${String(first.mes).padStart(2, '0')}-${String(first.diaInicial).padStart(2, '0')}`;
+  const end = `${last.ano}-${String(last.mes).padStart(2, '0')}-${String(last.diaFinal).padStart(2, '0')}`;
+  return start === end ? `sicoob-extrato-${start}` : `sicoob-extrato-${start}-a-${end}`;
+}
+
 function daysInMonth(mes: number, ano: number): number {
   return new Date(Date.UTC(ano, mes, 0)).getUTCDate();
 }
 
-function parseMoneyToCents(raw: number | string | undefined): number | null {
-  if (typeof raw === 'number' && Number.isFinite(raw)) return Math.round(Math.abs(raw) * 100);
+function parseSignedMoney(raw: number | string | undefined): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -46,6 +101,12 @@ function parseMoneyToCents(raw: number | string | undefined): number | null {
     : trimmed;
   const val = Number(normalized);
   if (!Number.isFinite(val)) return null;
+  return val;
+}
+
+function parseMoneyToCents(raw: number | string | undefined): number | null {
+  const val = parseSignedMoney(raw);
+  if (val == null) return null;
   return Math.round(Math.abs(val) * 100);
 }
 
@@ -59,20 +120,43 @@ function parseStatementDate(raw: string | undefined): string | null {
   return null;
 }
 
-function isCredit(tipo: string | undefined, valor: number | string | undefined): boolean {
-  const kind = String(tipo ?? '').trim().toUpperCase();
-  if (kind === 'CREDITO' || kind === 'CRÉDITO' || kind === 'C' || kind === 'CREDIT') return true;
-  if (kind === 'DEBITO' || kind === 'DÉBITO' || kind === 'D' || kind === 'DEBIT') return false;
-  if (typeof valor === 'number') return valor > 0;
-  if (typeof valor === 'string') return !valor.trim().startsWith('-');
-  return false;
+function normalizeKind(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .trim()
+    .toUpperCase();
+}
+
+function directionFromTipo(tipo: string | undefined): 'credit' | 'debit' | null {
+  const kind = normalizeKind(String(tipo ?? ''));
+  if (!kind) return null;
+  if (kind === 'CREDITO' || kind === 'C' || kind === 'CREDIT' || kind === 'ENTRADA') return 'credit';
+  if (kind === 'DEBITO' || kind === 'D' || kind === 'DEBIT' || kind === 'SAIDA') return 'debit';
+  return null;
+}
+
+function transactionTipo(tx: SicoobExtratoTransacao): string {
+  return String(tx.tipo ?? tx.tipoTransacao ?? tx.tipoLancamento ?? tx.creditDebitType ?? '').trim();
+}
+
+/** No extrato Sicoob o valor vem positivo; a direção fica no tipo. Sem tipo, só o sinal negativo indica débito. */
+function statementDirection(
+  tipo: string | undefined,
+  valor: number | string | undefined,
+): 'credit' | 'debit' | null {
+  const fromTipo = directionFromTipo(tipo);
+  if (fromTipo) return fromTipo;
+  const signed = parseSignedMoney(valor);
+  if (signed != null && signed < 0) return 'debit';
+  return null;
 }
 
 function joinDescription(tx: SicoobExtratoTransacao): string {
   const parts = [tx.descricao, tx.descInfComplementar, tx.cpfCnpj]
     .map((part) => String(part ?? '').trim())
     .filter(Boolean);
-  return parts.join(' · ') || 'Crédito';
+  return parts.join(' · ') || 'Lançamento';
 }
 
 export function mapSicoobExtratoToStatementLines(
@@ -86,7 +170,8 @@ export function mapSicoobExtratoToStatementLines(
   const lines: ParsedStatementLine[] = [];
 
   for (const tx of transacoes) {
-    if (!isCredit(tx.tipo, tx.valor)) continue;
+    const direction = statementDirection(transactionTipo(tx), tx.valor);
+    if (!direction) continue;
     const amountCents = parseMoneyToCents(tx.valor);
     const transactionDate = parseStatementDate(tx.data) ?? parseStatementDate(tx.dataLote);
     if (amountCents == null || amountCents <= 0 || !transactionDate) continue;
@@ -100,6 +185,7 @@ export function mapSicoobExtratoToStatementLines(
       description: joinDescription(tx),
       bankReference: transactionId || documento,
       externalReference: documento || transactionId,
+      direction,
     });
   }
 
@@ -112,23 +198,17 @@ function unwrapExtrato(payload: unknown): SicoobExtratoResultado {
   return data.resultado ?? data;
 }
 
-export async function fetchSicoobExtrato(
+async function fetchSicoobExtratoSlice(
   config: SicoobEffectiveConfig,
-  mes: number,
-  ano: number,
+  slice: SicoobExtratoSlice,
 ): Promise<{ resultado: SicoobExtratoResultado; lines: ParsedStatementLine[] }> {
-  if (!config.numeroContaCorrente) {
-    throw new Error('Informe o número da conta corrente na integração Sicoob.');
-  }
-
-  const period = parseSicoobExtratoPeriod(mes, ano);
   const params = new URLSearchParams({
     numeroContaCorrente: String(config.numeroContaCorrente),
-    diaInicial: '1',
-    diaFinal: String(daysInMonth(period.mes, period.ano)),
+    diaInicial: String(slice.diaInicial),
+    diaFinal: String(slice.diaFinal),
     agruparCNAB: 'false',
   });
-  const path = `/conta-corrente/v4/extrato/${period.mes}/${period.ano}?${params.toString()}`;
+  const path = `/conta-corrente/v4/extrato/${slice.mes}/${slice.ano}?${params.toString()}`;
 
   let lastError: unknown;
   for (const scopes of STATEMENT_SCOPE_SETS) {
@@ -151,4 +231,53 @@ export async function fetchSicoobExtrato(
   throw new Error(
     `${message} Confirme no portal Developers se a API Conta Corrente está autorizada (escopo cco_consulta ou cco_extrato).`,
   );
+}
+
+export async function fetchSicoobExtrato(
+  config: SicoobEffectiveConfig,
+  mes: number,
+  ano: number,
+  diaInicial = 1,
+  diaFinal?: number,
+): Promise<{ resultado: SicoobExtratoResultado; lines: ParsedStatementLine[] }> {
+  if (!config.numeroContaCorrente) {
+    throw new Error('Informe o número da conta corrente na integração Sicoob.');
+  }
+
+  const period = parseSicoobExtratoPeriod(mes, ano);
+  const lastDay = daysInMonth(period.mes, period.ano);
+  const startDay = diaInicial;
+  const endDay = diaFinal ?? lastDay;
+  if (startDay < 1 || endDay > lastDay || startDay > endDay) {
+    throw new Error('Informe um intervalo de dias válido para o mês.');
+  }
+
+  return fetchSicoobExtratoSlice(config, {
+    mes: period.mes,
+    ano: period.ano,
+    diaInicial: startDay,
+    diaFinal: endDay,
+  });
+}
+
+export async function fetchSicoobExtratoRange(
+  config: SicoobEffectiveConfig,
+  dataInicio: string,
+  dataFim: string,
+): Promise<{ lines: ParsedStatementLine[]; fileName: string }> {
+  if (!config.numeroContaCorrente) {
+    throw new Error('Informe o número da conta corrente na integração Sicoob.');
+  }
+
+  const slices = splitSicoobExtratoRange(dataInicio, dataFim);
+  const start = dataInicio <= dataFim ? dataInicio : dataFim;
+  const end = dataInicio <= dataFim ? dataFim : dataInicio;
+  const lines: ParsedStatementLine[] = [];
+  for (const slice of slices) {
+    const extrato = await fetchSicoobExtratoSlice(config, slice);
+    lines.push(
+      ...extrato.lines.filter((line) => line.transactionDate >= start && line.transactionDate <= end),
+    );
+  }
+  return { lines, fileName: sicoobExtratoFileName(slices) };
 }

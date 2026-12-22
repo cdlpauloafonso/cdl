@@ -15,7 +15,11 @@ import {
 } from '../../modules/reconciliation/reconciliation-service.js';
 import { decodeOfxBuffer } from '../../modules/reconciliation/parsers/ofx-parser.js';
 import { getSicoobConfigEffective } from '../../lib/sicoob/config.js';
-import { fetchSicoobExtrato, parseSicoobExtratoPeriod } from '../../lib/sicoob/extrato.js';
+import {
+  fetchSicoobExtrato,
+  fetchSicoobExtratoRange,
+  parseSicoobExtratoPeriod,
+} from '../../lib/sicoob/extrato.js';
 import { SicoobApiError } from '../../lib/sicoob/client.js';
 
 function requireDb(res: import('express').Response) {
@@ -109,25 +113,38 @@ export function createReconciliationRouter(): Router {
     }
 
     const tenantId = resolveTenantId(req);
+    const dataInicio = String(req.body?.dataInicio ?? '').trim();
+    const dataFim = String(req.body?.dataFim ?? '').trim();
     const mes = Number(req.body?.mes);
     const ano = Number(req.body?.ano);
 
     try {
-      parseSicoobExtratoPeriod(mes, ano);
       const config = await getSicoobConfigEffective(tenantId);
       if (!config.enabled) {
         res.status(400).json({ error: 'Integração Sicoob não está configurada.' });
         return;
       }
 
-      const extrato = await fetchSicoobExtrato(config, mes, ano);
+      let lines;
+      let fileName: string;
+      if (dataInicio || dataFim) {
+        const extrato = await fetchSicoobExtratoRange(config, dataInicio || dataFim, dataFim || dataInicio);
+        lines = extrato.lines;
+        fileName = extrato.fileName;
+      } else {
+        parseSicoobExtratoPeriod(mes, ano);
+        const extrato = await fetchSicoobExtrato(config, mes, ano);
+        lines = extrato.lines;
+        fileName = `sicoob-extrato-${ano}-${String(mes).padStart(2, '0')}`;
+      }
+
       const result = await importParsedReconciliation({
         tenantId,
         source: 'api',
-        fileName: `sicoob-extrato-${ano}-${String(mes).padStart(2, '0')}`,
+        fileName,
         bankCode: '756',
         importedBy: admin.uid,
-        lines: extrato.lines,
+        lines,
       });
       res.status(201).json({ ok: true, ...result });
     } catch (err) {

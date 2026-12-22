@@ -11,12 +11,15 @@ export type ReconciliationBatchStatus =
 
 export type ReconciliationMatchStatus = 'suggested' | 'confirmed' | 'rejected';
 
+export type StatementDirection = 'credit' | 'debit';
+
 export type ParsedStatementLine = {
   transactionDate: string;
   amountCents: number;
   description: string;
   bankReference?: string;
   externalReference?: string;
+  direction: StatementDirection;
 };
 
 export type FirestoreBankReconciliationDoc = {

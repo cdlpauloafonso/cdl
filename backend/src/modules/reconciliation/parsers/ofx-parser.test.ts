@@ -94,10 +94,29 @@ describe('parseOfxStatement', () => {
     assert.equal(boleto.externalReference, '686141');
   });
 
-  it('importa só créditos', () => {
+  it('separa crédito e débito do OFX Sicoob', () => {
     const lines = parseOfxContent(SICOOB_SNIPPET);
-    assert.equal(lines.length, 2);
+    assert.equal(lines.length, 3);
+    const tarifa = lines.find((line) => line.amountCents === 4092);
+    const pix = lines.find((line) => line.amountCents === 1200);
+    assert.equal(tarifa?.direction, 'debit');
+    assert.equal(pix?.direction, 'credit');
     assert.equal(lines.every((line) => line.amountCents > 0), true);
+  });
+
+  it('trata débito com valor positivo como saída', () => {
+    const lines = parseOfxContent(`
+<STMTTRN>
+<TRNTYPE>DEBIT</TRNTYPE>
+<DTPOSTED>20261201120000[-3:BRT]</DTPOSTED>
+<TRNAMT>40.92</TRNAMT>
+<FITID>tarifa-positiva</FITID>
+<MEMO>TARIFA COBRANÇA</MEMO>
+</STMTTRN>
+`);
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0]?.direction, 'debit');
+    assert.equal(lines[0]?.amountCents, 4092);
   });
 });
 
@@ -118,7 +137,8 @@ describe('extrato OFX real da CDL', () => {
     const decoded = decodeOfxBuffer(readFileSync(samplePath));
     const statement = parseOfxStatement(decoded);
     assert.equal(statement.bankCode, '756');
-    assert.equal(statement.lines.length, 76);
+    assert.equal(statement.lines.filter((line) => line.direction === 'credit').length, 76);
+    assert.equal(statement.lines.filter((line) => line.direction === 'debit').length, 52);
     assert.match(decoded, /CRÉD\.LIQUIDAÇÃO COBRANÇA/);
     const pix = statement.lines.find((line) => /PIX RECEBIDO/i.test(line.description));
     assert.ok(pix);

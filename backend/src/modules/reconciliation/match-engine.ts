@@ -400,6 +400,7 @@ export async function suggestMatchesForReconciliation(
   lines: FirestoreReconciliationLineDoc[],
   reconciledInvoiceIds?: Set<string>,
 ): Promise<MatchSuggestion[]> {
+  const creditLines = lines.filter((line) => line.direction !== 'debit');
   const invoices = await listInvoices(tenantId);
   const reconciled = reconciledInvoiceIds ?? (await listConfirmedTargets(tenantId)).invoiceIds;
   const cnpjMap = await loadAssociateCnpjMap(
@@ -409,7 +410,7 @@ export async function suggestMatchesForReconciliation(
   const chargeByExt = await loadPaymentChargesByExternalId(tenantId);
 
   const built = buildInvoiceMatchSuggestions({
-    lines,
+    lines: creditLines,
     invoices: invoices.map((invoice) => ({
       id: invoice.id,
       associateId: invoice.associateId,

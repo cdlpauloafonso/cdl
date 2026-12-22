@@ -92,7 +92,7 @@ function pickColumn(headers: string[], keys: string[]): number {
 
 /**
  * Parser CSV de extrato — suporta separador ; ou , e cabeçalhos comuns de bancos BR.
- * Importa apenas linhas de crédito (entrada).
+ * Importa créditos e débitos, cada um com a direção do lançamento.
  */
 export function parseCsvContent(text: string): ParsedStatementLine[] {
   const lines = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n').filter(Boolean);
@@ -122,16 +122,27 @@ export function parseCsvContent(text: string): ParsedStatementLine[] {
     if (!transactionDate) continue;
 
     let amountCents = 0;
+    let direction: ParsedStatementLine['direction'] = 'credit';
     if (creditIdx >= 0) {
-      amountCents = parseBrazilianAmount(cells[creditIdx] ?? '') ?? 0;
+      const credit = parseBrazilianAmount(cells[creditIdx] ?? '') ?? 0;
+      if (credit > 0) {
+        amountCents = credit;
+        direction = 'credit';
+      } else if (credit < 0) {
+        amountCents = Math.abs(credit);
+        direction = 'debit';
+      }
     }
     if (amountCents <= 0 && debitIdx >= 0) {
       const debit = parseBrazilianAmount(cells[debitIdx] ?? '');
-      if (debit != null && debit < 0) amountCents = Math.abs(debit);
+      if (debit != null && debit !== 0) {
+        amountCents = Math.abs(debit);
+        direction = 'debit';
+      }
     }
     if (amountCents <= 0) continue;
 
-    const description = descIdx >= 0 ? (cells[descIdx] ?? '').trim() || 'Crédito' : 'Crédito';
+    const description = descIdx >= 0 ? (cells[descIdx] ?? '').trim() || 'Lançamento' : 'Lançamento';
     const bankReference = refIdx >= 0 ? (cells[refIdx] ?? '').trim() || undefined : undefined;
 
     result.push({
@@ -140,6 +151,7 @@ export function parseCsvContent(text: string): ParsedStatementLine[] {
       description,
       bankReference,
       externalReference: bankReference,
+      direction,
     });
   }
 

@@ -72,7 +72,7 @@ export async function createReconciliationBatch(input: {
       description: line.description,
       bankReference: line.bankReference,
       externalReference: line.externalReference,
-      direction: 'credit',
+      direction: line.direction === 'debit' ? 'debit' : 'credit',
       matched: false,
       created_at: admin.firestore.FieldValue.serverTimestamp(),
     };
