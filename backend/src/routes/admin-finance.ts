@@ -18,11 +18,11 @@ router.get('/', async (req, res) => {
     sections: {
       reconciliations: true,
       bankAccounts: true,
-      payables: false,
-      receivables: false,
+      payables: true,
+      receivables: true,
       cash: true,
       transactions: true,
-      reports: false,
+      reports: true,
     },
   });
 });
