@@ -139,7 +139,9 @@ Prefixo: **`/api/admin/finance`**
 | Método | Rota | Função |
 |--------|------|--------|
 | GET/POST | `/cash/entries` | Lançamentos |
+| PATCH/DELETE | `/cash/entries/:id` | Editar ou excluir lançamento |
 | GET/POST | `/cash/categories` | Categorias |
+| PATCH/DELETE | `/cash/categories/:id` | Editar ou excluir categoria |
 | GET | `/cash/summary` | Totais por período |
 
 ### Relatórios

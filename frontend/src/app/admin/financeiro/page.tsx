@@ -20,9 +20,9 @@ const shortcuts = [
     ready: true,
   },
   {
-    href: '/admin/livro-caixa',
+    href: '/admin/financeiro/caixa',
     title: 'Livro caixa',
-    description: 'Entradas e saídas do caixa (legado — migração em andamento).',
+    description: 'Entradas e saídas do caixa.',
     ready: true,
   },
   {

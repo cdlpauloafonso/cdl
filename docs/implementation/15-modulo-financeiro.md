@@ -4,7 +4,7 @@ Plano de implementação do módulo Financeiro unificado (tesouraria, conciliaç
 
 **Especificação de domínio:** [../modules/finance.md](../modules/finance.md)
 
-**Status:** 🟡 F1+F2 concluídos · F3 API caixa iniciada (código local)
+**Status:** 🟡 F1+F2 concluídos · F3 UI do caixa via API
 
 ---
 
@@ -63,10 +63,10 @@ Legado: `getTransacoesLivroCaixa()` no cliente Firestore.
 
 - [x] API `/api/admin/finance/cash/*` (coleções legadas `transacoes_livro_caixa`, `categorias_livro_caixa`)
 - [x] Resumo no dashboard `/admin/financeiro`
-- [ ] UI consumir API (substituir Firestore client)
+- [x] UI consumir API (substituir Firestore client)
 - [ ] Script backfill `tenantId` nos lançamentos legados
-- [ ] Página definitiva em `/admin/financeiro/caixa`
-- [ ] Redirect `/admin/livro-caixa` → nova rota
+- [x] Página definitiva em `/admin/financeiro/caixa`
+- [x] Redirect `/admin/livro-caixa` → nova rota
 
 ---
 

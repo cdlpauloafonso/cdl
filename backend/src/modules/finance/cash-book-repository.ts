@@ -27,12 +27,49 @@ export type CashEntryDoc = {
   updated_at?: unknown;
 };
 
+function timestampToIso(value: unknown): string | null {
+  if (!value) return null;
+  if (typeof value === 'string') return value;
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'object' && value !== null && 'toDate' in value) {
+    const toDate = (value as { toDate?: () => Date }).toDate;
+    if (typeof toDate === 'function') return toDate.call(value).toISOString();
+  }
+  if (typeof value === 'object' && value !== null && '_seconds' in value) {
+    const seconds = Number((value as { _seconds?: number })._seconds);
+    if (Number.isFinite(seconds)) return new Date(seconds * 1000).toISOString();
+  }
+  return null;
+}
+
 function mapCat(id: string, data: FirebaseFirestore.DocumentData): CashCategoryDoc {
-  return { id, ...data } as CashCategoryDoc;
+  return {
+    id,
+    ...data,
+    created_at: timestampToIso(data.created_at),
+    updated_at: timestampToIso(data.updated_at),
+  } as CashCategoryDoc;
 }
 
 function mapEntry(id: string, data: FirebaseFirestore.DocumentData): CashEntryDoc {
-  return { id, ...data } as CashEntryDoc;
+  return {
+    id,
+    ...data,
+    created_at: timestampToIso(data.created_at),
+    updated_at: timestampToIso(data.updated_at),
+  } as CashEntryDoc;
+}
+
+async function assertCategoryTenant(tenantId: string, id: string): Promise<CashCategoryDoc> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+  const snap = await db.collection(CATEGORIES).doc(id).get();
+  if (!snap.exists) throw new Error('Categoria não encontrada.');
+  const existing = mapCat(snap.id, snap.data()!);
+  if (existing.tenantId && existing.tenantId !== tenantId) {
+    throw new Error('Categoria não encontrada.');
+  }
+  return existing;
 }
 
 export async function listCashCategories(tenantId: string): Promise<CashCategoryDoc[]> {
@@ -63,6 +100,33 @@ export async function createCashCategory(
   };
   await ref.set(doc);
   return { id: ref.id, ...doc, nome: doc.nome, descricao: doc.descricao };
+}
+
+export async function updateCashCategory(
+  tenantId: string,
+  id: string,
+  input: { nome: string; descricao?: string },
+): Promise<CashCategoryDoc> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+  const nome = input.nome.trim();
+  if (!nome) throw new Error('nome é obrigatório.');
+  await assertCategoryTenant(tenantId, id);
+  const descricao = input.descricao?.trim() || '';
+  await db.collection(CATEGORIES).doc(id).update({
+    nome,
+    descricao,
+    tenantId,
+    updated_at: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { id, nome, descricao, tenantId };
+}
+
+export async function deleteCashCategory(tenantId: string, id: string): Promise<void> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+  await assertCategoryTenant(tenantId, id);
+  await db.collection(CATEGORIES).doc(id).delete();
 }
 
 export async function listCashEntries(tenantId: string): Promise<CashEntryDoc[]> {

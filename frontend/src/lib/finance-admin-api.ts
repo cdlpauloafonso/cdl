@@ -261,16 +261,101 @@ export async function registerReconciliationCashEntry(
   if (!res.ok) throw new Error(body.error ?? `Erro ao registrar lançamento (${res.status}).`);
 }
 
-export type CashCategoryOption = { id: string; nome: string };
+export type CashCategoryOption = {
+  id: string;
+  nome: string;
+  descricao?: string;
+  created_at?: string | null;
+};
+
+export type CashEntry = {
+  id: string;
+  data: string;
+  descricao: string;
+  categoria: string;
+  tipo: 'entrada' | 'saida';
+  valor: number;
+  metodo_pagamento: 'pix' | 'cartao' | 'dinheiro';
+  status: 'confirmado' | 'pendente';
+};
+
+async function readFinanceJson<T>(res: Response, fallback: string): Promise<T> {
+  const body = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `${fallback} (${res.status}).`);
+  return body;
+}
 
 export async function listCashCategoriesViaAdminApi(): Promise<CashCategoryOption[]> {
   const res = await financeFetch('/cash/categories');
-  const body = (await res.json().catch(() => ({}))) as {
-    categories?: CashCategoryOption[];
-    error?: string;
-  };
-  if (!res.ok) throw new Error(body.error ?? `Erro ao listar categorias (${res.status}).`);
+  const body = await readFinanceJson<{ categories?: CashCategoryOption[] }>(res, 'Erro ao listar categorias');
   return body.categories ?? [];
+}
+
+export async function createCashCategoryViaAdminApi(input: {
+  nome: string;
+  descricao?: string;
+}): Promise<CashCategoryOption> {
+  const res = await financeFetch('/cash/categories', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const body = await readFinanceJson<{ category?: CashCategoryOption }>(res, 'Erro ao criar categoria');
+  if (!body.category) throw new Error('Categoria não retornada pelo servidor.');
+  return body.category;
+}
+
+export async function updateCashCategoryViaAdminApi(
+  categoryId: string,
+  input: { nome: string; descricao?: string },
+): Promise<void> {
+  const res = await financeFetch(`/cash/categories/${encodeURIComponent(categoryId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  await readFinanceJson(res, 'Erro ao atualizar categoria');
+}
+
+export async function deleteCashCategoryViaAdminApi(categoryId: string): Promise<void> {
+  const res = await financeFetch(`/cash/categories/${encodeURIComponent(categoryId)}`, {
+    method: 'DELETE',
+  });
+  await readFinanceJson(res, 'Erro ao excluir categoria');
+}
+
+export async function listCashEntriesViaAdminApi(): Promise<CashEntry[]> {
+  const res = await financeFetch('/cash/entries');
+  const body = await readFinanceJson<{ entries?: CashEntry[] }>(res, 'Erro ao listar lançamentos');
+  return body.entries ?? [];
+}
+
+export async function createCashEntryViaAdminApi(
+  input: Omit<CashEntry, 'id'>,
+): Promise<CashEntry> {
+  const res = await financeFetch('/cash/entries', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const body = await readFinanceJson<{ entry?: CashEntry }>(res, 'Erro ao criar lançamento');
+  if (!body.entry) throw new Error('Lançamento não retornado pelo servidor.');
+  return body.entry;
+}
+
+export async function updateCashEntryViaAdminApi(
+  entryId: string,
+  input: Omit<CashEntry, 'id'>,
+): Promise<void> {
+  const res = await financeFetch(`/cash/entries/${encodeURIComponent(entryId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  await readFinanceJson(res, 'Erro ao atualizar lançamento');
+}
+
+export async function deleteCashEntryViaAdminApi(entryId: string): Promise<void> {
+  const res = await financeFetch(`/cash/entries/${encodeURIComponent(entryId)}`, {
+    method: 'DELETE',
+  });
+  await readFinanceJson(res, 'Erro ao excluir lançamento');
 }
 
 export async function rerunReconciliationSuggestions(reconciliationId: string): Promise<number> {

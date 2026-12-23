@@ -1126,7 +1126,7 @@ export default function FinanceiroConciliacaoPage() {
             {categories.length === 0 && (
               <p className="mt-2 text-xs text-amber-800">
                 Cadastre uma categoria no{' '}
-                <Link href="/admin/livro-caixa/categorias" className="underline">
+                <Link href="/admin/financeiro/caixa/categorias" className="underline">
                   livro-caixa
                 </Link>{' '}
                 antes de registrar.

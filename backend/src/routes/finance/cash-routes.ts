@@ -4,10 +4,12 @@ import { resolveTenantId } from '../../lib/tenant.js';
 import {
   createCashCategory,
   createCashEntry,
+  deleteCashCategory,
   deleteCashEntry,
   getCashSummary,
   listCashCategories,
   listCashEntries,
+  updateCashCategory,
   updateCashEntry,
 } from '../../modules/finance/cash-book-repository.js';
 
@@ -61,6 +63,40 @@ export function createCashRouter(): Router {
       res.status(201).json({ ok: true, category });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao criar categoria.' });
+    }
+  });
+
+  router.patch('/categories/:categoryId', async (req, res) => {
+    if (!requireDb(res)) return;
+    const tenantId = resolveTenantId(req);
+    const categoryId = String(req.params.categoryId ?? '').trim();
+    const nome = String(req.body?.nome ?? '').trim();
+    if (!nome) {
+      res.status(400).json({ error: 'nome é obrigatório.' });
+      return;
+    }
+    try {
+      const category = await updateCashCategory(tenantId, categoryId, {
+        nome,
+        descricao: String(req.body?.descricao ?? '').trim(),
+      });
+      res.json({ ok: true, category });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao atualizar categoria.';
+      res.status(msg.includes('não encontrada') ? 404 : 400).json({ error: msg });
+    }
+  });
+
+  router.delete('/categories/:categoryId', async (req, res) => {
+    if (!requireDb(res)) return;
+    const tenantId = resolveTenantId(req);
+    const categoryId = String(req.params.categoryId ?? '').trim();
+    try {
+      await deleteCashCategory(tenantId, categoryId);
+      res.json({ ok: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao excluir categoria.';
+      res.status(msg.includes('não encontrada') ? 404 : 400).json({ error: msg });
     }
   });
 
