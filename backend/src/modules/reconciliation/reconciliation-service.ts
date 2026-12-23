@@ -15,6 +15,7 @@ import {
   listLinesForReconciliation,
   listMatchesForReconciliation,
   listReconciliationBatches,
+  setReconciliationBatchAccount,
   markLineMatched,
   markLineUnmatched,
   refreshBatchCounts,
@@ -34,6 +35,7 @@ import { updatePaymentChargeStatus } from '../billing/payment-charge-repository.
 import { createCashEntry, deleteCashEntry, listCashEntries } from '../finance/cash-book-repository.js';
 import {
   clearFinanceTransactionReconciled,
+  getFinanceAccount,
   getFinanceTransaction,
   listFinanceTransactions,
   markFinanceTransactionReconciled,
@@ -46,14 +48,25 @@ export type ImportReconciliationInput = {
   fileName: string;
   content: string;
   bankCode?: string;
+  financeAccountId: string;
   importedBy: string;
 };
+
+async function resolveImportAccount(tenantId: string, financeAccountId: string) {
+  const accountId = financeAccountId.trim();
+  if (!accountId) throw new Error('Selecione a conta financeira do extrato.');
+  const account = await getFinanceAccount(tenantId, accountId);
+  if (!account) throw new Error('Conta financeira não encontrada.');
+  return account;
+}
 
 async function persistImportedLines(input: {
   tenantId: string;
   source: ReconciliationSource;
   fileName: string;
   bankCode?: string;
+  financeAccountId: string;
+  financeAccountName: string;
   importedBy: string;
   parsed: ParsedStatementLine[];
 }) {
@@ -64,6 +77,17 @@ async function persistImportedLines(input: {
   if (input.source === 'api' && input.fileName) {
     const existing = await findLatestBatchByFileName(input.tenantId, 'api', input.fileName);
     if (existing) {
+      if (existing.financeAccountId && existing.financeAccountId !== input.financeAccountId) {
+        throw new Error('Este extrato já está vinculado a outra conta financeira.');
+      }
+      if (!existing.financeAccountId) {
+        await setReconciliationBatchAccount({
+          tenantId: input.tenantId,
+          reconciliationId: existing.id,
+          financeAccountId: input.financeAccountId,
+          financeAccountName: input.financeAccountName,
+        });
+      }
       return mergeImportedLines(existing, input);
     }
   }
@@ -73,6 +97,8 @@ async function persistImportedLines(input: {
     source: input.source,
     fileName: input.fileName,
     bankCode: input.bankCode,
+    financeAccountId: input.financeAccountId,
+    financeAccountName: input.financeAccountName,
     importedBy: input.importedBy,
     lines: input.parsed,
   });
@@ -139,22 +165,28 @@ export async function importReconciliationFile(input: ImportReconciliationInput)
   }
 
   if (input.source === 'ofx') {
+    const account = await resolveImportAccount(input.tenantId, input.financeAccountId);
     const statement = parseOfxStatement(input.content);
     return persistImportedLines({
       tenantId: input.tenantId,
       source: 'ofx',
       fileName: input.fileName,
       bankCode: input.bankCode || statement.bankCode,
+      financeAccountId: account.id,
+      financeAccountName: account.name,
       importedBy: input.importedBy,
       parsed: statement.lines,
     });
   }
 
+  const account = await resolveImportAccount(input.tenantId, input.financeAccountId);
   return persistImportedLines({
     tenantId: input.tenantId,
     source: 'csv',
     fileName: input.fileName,
     bankCode: input.bankCode,
+    financeAccountId: account.id,
+    financeAccountName: account.name,
     importedBy: input.importedBy,
     parsed: parseCsvContent(input.content),
   });
@@ -165,14 +197,18 @@ export async function importParsedReconciliation(input: {
   source: ReconciliationSource;
   fileName: string;
   bankCode?: string;
+  financeAccountId: string;
   importedBy: string;
   lines: ParsedStatementLine[];
 }) {
+  const account = await resolveImportAccount(input.tenantId, input.financeAccountId);
   return persistImportedLines({
     tenantId: input.tenantId,
     source: input.source,
     fileName: input.fileName,
     bankCode: input.bankCode,
+    financeAccountId: account.id,
+    financeAccountName: account.name,
     importedBy: input.importedBy,
     parsed: input.lines,
   });

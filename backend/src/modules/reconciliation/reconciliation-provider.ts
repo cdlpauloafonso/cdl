@@ -17,6 +17,7 @@ export const reconciliationProvider = {
       fileName: string;
       content: Uint8Array | string;
       bankCode?: string;
+      financeAccountId: string;
     },
   ) {
     const text =
@@ -30,6 +31,7 @@ export const reconciliationProvider = {
       fileName: input.fileName,
       content: text,
       bankCode: input.bankCode,
+      financeAccountId: input.financeAccountId,
       importedBy: ctx.userId,
     });
 

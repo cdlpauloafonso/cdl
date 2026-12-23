@@ -34,6 +34,8 @@ export type ReconciliationBatch = {
   tenantId: string;
   source: 'ofx' | 'csv' | 'cnab' | 'api' | 'manual';
   bankCode?: string;
+  financeAccountId?: string;
+  financeAccountName?: string;
   fileName?: string;
   status: string;
   lineCount: number;
@@ -108,6 +110,7 @@ export async function importSicoobStatement(input: {
   ano?: number;
   dataInicio?: string;
   dataFim?: string;
+  financeAccountId: string;
 }): Promise<{ batch: ReconciliationBatch; suggestionCount: number; reused: boolean; addedCount: number }> {
   const res = await financeFetch('/reconciliations/import-sicoob', {
     method: 'POST',
@@ -135,6 +138,7 @@ export async function importReconciliationFile(input: {
   fileName: string;
   contentBase64: string;
   bankCode?: string;
+  financeAccountId: string;
 }): Promise<{ batch: ReconciliationBatch; suggestionCount: number }> {
   const res = await financeFetch('/reconciliations/import', {
     method: 'POST',

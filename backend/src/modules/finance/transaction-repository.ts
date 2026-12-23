@@ -338,6 +338,12 @@ export async function listFinanceAccounts(tenantId: string) {
   });
 }
 
+export async function getFinanceAccount(tenantId: string, accountId: string) {
+  return prisma.financeAccount.findFirst({
+    where: { id: accountId, tenantId, active: true },
+  });
+}
+
 export async function createFinanceAccount(
   tenantId: string,
   input: {

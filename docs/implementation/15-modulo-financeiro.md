@@ -30,10 +30,10 @@ Billing (Etapa 8) permanece focado em **mensalidades de associados**; Financeiro
 | **F2** | Migrar conciliação (backend + UI → `/admin/financeiro/conciliacao`) | F1 | ✅ |
 | **F3** | Migrar Livro Caixa para API + `/admin/financeiro/caixa` | F1 | 🟡 UI migrada; cadastro de transação incompleto |
 | **F3b** | Ajuste do cadastro de transações (competência, baixa, parcelas, contas, anexos) | F3, F4 | 🟡 código local; falta publicar e aplicar as tabelas |
-| **F4** | Contas bancárias + movimentos | F2 | 🟡 contas e saldo no código local; extrato ainda sem vínculo de conta |
+| **F4** | Contas bancárias + movimentos | F2 | 🟡 contas, saldo e vínculo do extrato no código local |
 | **F5** | Contas a pagar (AP) | F4 | 🟡 despesas em aberto via transações, código local |
-| **F6** | AR unificado (mensalidades + títulos avulsos) | Billing estável | 🟡 receitas avulsas no código local; mensalidades seguem no Billing |
-| **F7** | Relatórios (fluxo de caixa, aging) | F3–F6 | 🟡 relatórios no código local; falta exportação |
+| **F6** | AR unificado (mensalidades + títulos avulsos) | Billing estável | 🟡 mensalidades e receitas avulsas na mesma listagem, código local |
+| **F7** | Relatórios (fluxo de caixa, aging) | F3–F6 | 🟡 relatórios e exportação CSV/PDF no código local |
 
 ---
 
@@ -79,7 +79,7 @@ O código local já abre o cadastro novo em `/admin/financeiro/caixa`. Produçã
 ## F4 — Tesouraria
 
 - [x] Contas financeiras no PostgreSQL (`FinanceAccount`: banco, caixa e carteira)
-- [ ] Import extrato vinculado à conta (reutiliza parsers OFX/CSV)
+- [x] Import extrato vinculado à conta (reutiliza parsers OFX/CSV)
 - [x] UI contas + saldo pelas baixas
 
 ---
@@ -96,7 +96,7 @@ O código local já abre o cadastro novo em `/admin/financeiro/caixa`. Produçã
 
 - [x] Listagem `/admin/financeiro/a-receber` das receitas avulsas em aberto
 - [x] Link para mensalidades no Billing
-- [ ] Agregar `membershipInvoices` na mesma listagem
+- [x] Agregar `membershipInvoices` na mesma listagem
 
 ---
 
@@ -104,7 +104,7 @@ O código local já abre o cadastro novo em `/admin/financeiro/caixa`. Produçã
 
 - [x] Resultado por competência e fluxo de caixa por data de pagamento
 - [x] Vencidos e saldo em aberto
-- [ ] Export CSV/PDF
+- [x] Export CSV/PDF
 
 ---
 

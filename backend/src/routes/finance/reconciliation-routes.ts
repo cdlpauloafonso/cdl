@@ -68,6 +68,7 @@ export function createReconciliationRouter(): Router {
       contentBase64?: string;
       content?: string;
       bankCode?: string;
+      financeAccountId?: string;
     };
 
     const source = body.source;
@@ -98,6 +99,7 @@ export function createReconciliationRouter(): Router {
         fileName: body.fileName?.trim() || `extrato.${source}`,
         content,
         bankCode: body.bankCode?.trim(),
+        financeAccountId: body.financeAccountId?.trim() || '',
         importedBy: admin.uid,
       });
       res.status(201).json({ ok: true, ...result });
@@ -146,6 +148,7 @@ export function createReconciliationRouter(): Router {
         source: 'api',
         fileName,
         bankCode: '756',
+        financeAccountId: String(req.body?.financeAccountId ?? '').trim(),
         importedBy: admin.uid,
         lines,
       });

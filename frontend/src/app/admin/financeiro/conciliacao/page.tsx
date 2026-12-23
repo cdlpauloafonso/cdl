@@ -12,6 +12,7 @@ import {
   undoReconciliationLine,
   importReconciliationFile,
   importSicoobStatement,
+  listFinanceAccountsApi,
   listReconciliationBatches,
   rejectReconciliationMatchApi,
   rerunReconciliationSuggestions,
@@ -20,6 +21,7 @@ import {
   type ReconciliationInvoiceSummary,
   type ReconciliationLine,
   type ReconciliationMatch,
+  type FinanceAccount,
 } from '@/lib/finance-admin-api';
 import TransactionFormModal from '@/components/admin/finance/TransactionFormModal';
 import { formatCentsBRL, INVOICE_STATUS_LABEL } from '@/lib/money-utils';
@@ -114,6 +116,8 @@ export default function FinanceiroConciliacaoPage() {
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [source, setSource] = useState<'ofx' | 'csv'>('ofx');
+  const [accounts, setAccounts] = useState<FinanceAccount[]>([]);
+  const [financeAccountId, setFinanceAccountId] = useState('');
   const now = new Date();
   const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const [sicoobModo, setSicoobModo] = useState<'mes' | 'dia' | 'periodo'>('mes');
@@ -147,8 +151,13 @@ export default function FinanceiroConciliacaoPage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await listReconciliationBatches();
+      const [data, accountList] = await Promise.all([
+        listReconciliationBatches(),
+        listFinanceAccountsApi(),
+      ]);
       setBatches(data);
+      setAccounts(accountList);
+      setFinanceAccountId((current) => current || accountList.find((account) => account.kind === 'bank')?.id || accountList[0]?.id || '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar conciliações.');
     } finally {
@@ -254,6 +263,10 @@ export default function FinanceiroConciliacaoPage() {
   }, [financeTransactions, linkSearch, sameAmountOnly, linkLine]);
 
   const handleImportSicoob = async () => {
+    if (!financeAccountId) {
+      setError('Selecione a conta financeira do extrato.');
+      return;
+    }
     if (sicoobModo === 'dia' && !sicoobDia) {
       setError('Informe o dia do extrato.');
       return;
@@ -269,13 +282,14 @@ export default function FinanceiroConciliacaoPage() {
     setImportingSicoob(true);
     setError(null);
     try {
-      const { batch, suggestionCount, reused, addedCount } = await importSicoobStatement(
-        sicoobModo === 'mes'
+      const { batch, suggestionCount, reused, addedCount } = await importSicoobStatement({
+        ...(sicoobModo === 'mes'
           ? { mes: sicoobMes, ano: sicoobAno }
           : sicoobModo === 'dia'
             ? { dataInicio: sicoobDia, dataFim: sicoobDia }
-            : { dataInicio: sicoobDe, dataFim: sicoobAte },
-      );
+            : { dataInicio: sicoobDe, dataFim: sicoobAte }),
+        financeAccountId,
+      });
       await loadBatches();
       await loadDetail(batch.id);
       setLineFilter('pendentes');
@@ -295,6 +309,10 @@ export default function FinanceiroConciliacaoPage() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (!financeAccountId) {
+      setError('Selecione a conta financeira do extrato.');
+      return;
+    }
 
     setImporting(true);
     setError(null);
@@ -304,6 +322,7 @@ export default function FinanceiroConciliacaoPage() {
         source,
         fileName: file.name,
         contentBase64,
+        financeAccountId,
       });
       await loadBatches();
       await loadDetail(batch.id);
@@ -549,6 +568,19 @@ export default function FinanceiroConciliacaoPage() {
 
       <div className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-gray-200 bg-white p-4">
         <div>
+          <label className="block text-xs font-medium text-gray-600">Conta financeira</label>
+          <select
+            value={financeAccountId}
+            onChange={(e) => setFinanceAccountId(e.target.value)}
+            className="mt-1 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          >
+            <option value="">Selecione</option>
+            {accounts.map((account) => (
+              <option key={account.id} value={account.id}>{account.name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
           <label className="block text-xs font-medium text-gray-600">Formato</label>
           <select
             value={source}
@@ -562,7 +594,7 @@ export default function FinanceiroConciliacaoPage() {
         <input ref={fileRef} type="file" accept=".ofx,.csv,text/csv,application/x-ofx" className="hidden" onChange={handleImport} />
         <button
           type="button"
-          disabled={importing || importingSicoob || !isApiConfiguredForClient()}
+          disabled={importing || importingSicoob || !financeAccountId || !isApiConfiguredForClient()}
           onClick={() => fileRef.current?.click()}
           className="btn-primary disabled:opacity-50"
         >
@@ -642,7 +674,7 @@ export default function FinanceiroConciliacaoPage() {
           )}
           <button
             type="button"
-            disabled={importing || importingSicoob || !isApiConfiguredForClient()}
+            disabled={importing || importingSicoob || !financeAccountId || !isApiConfiguredForClient()}
             onClick={() => void handleImportSicoob()}
             className="rounded-lg border border-cdl-blue px-4 py-2 text-sm font-medium text-cdl-blue hover:bg-blue-50 disabled:opacity-50"
           >
@@ -673,7 +705,7 @@ export default function FinanceiroConciliacaoPage() {
                   >
                     <div className="font-medium text-gray-900">{batch.fileName ?? batch.id}</div>
                     <div className="mt-1 text-xs text-gray-500">
-                      {batch.source.toUpperCase()} · {STATUS_LABEL[batch.status] ?? batch.status} ·{' '}
+                      {batch.source.toUpperCase()} · {batch.financeAccountName || 'Conta não informada'} · {STATUS_LABEL[batch.status] ?? batch.status} ·{' '}
                       {batch.confirmedCount}/{batch.lineCount} conferida(s)
                     </div>
                     <div className="text-xs text-gray-400">{formatDateBr(batch.importedAt)}</div>
@@ -692,7 +724,7 @@ export default function FinanceiroConciliacaoPage() {
               </div>
               {selectedId && (
                 <p className="mt-1 text-xs text-gray-500">
-                  {pendingCount} pendente(s) · {suggestedCount} com sugestão
+                  {selectedBatch?.financeAccountName || 'Conta não informada'} · {pendingCount} pendente(s) · {suggestedCount} com sugestão
                 </p>
               )}
             </div>

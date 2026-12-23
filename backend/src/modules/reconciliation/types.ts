@@ -27,6 +27,8 @@ export type FirestoreBankReconciliationDoc = {
   tenantId: string;
   source: ReconciliationSource;
   bankCode?: string;
+  financeAccountId?: string;
+  financeAccountName?: string;
   fileName?: string;
   status: ReconciliationBatchStatus;
   lineCount: number;

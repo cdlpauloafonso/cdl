@@ -31,6 +31,8 @@ export async function createReconciliationBatch(input: {
   source: ReconciliationSource;
   fileName?: string;
   bankCode?: string;
+  financeAccountId: string;
+  financeAccountName: string;
   importedBy: string;
   lines: ParsedStatementLine[];
 }): Promise<{
@@ -47,6 +49,8 @@ export async function createReconciliationBatch(input: {
     source: input.source,
     fileName: input.fileName,
     bankCode: input.bankCode,
+    financeAccountId: input.financeAccountId,
+    financeAccountName: input.financeAccountName,
     status: input.lines.length > 0 ? 'imported' : 'failed',
     lineCount: input.lines.length,
     matchedCount: 0,
@@ -123,6 +127,23 @@ export async function appendReconciliationLines(input: {
   }
   await batchWrite.commit();
   return lineDocs;
+}
+
+export async function setReconciliationBatchAccount(input: {
+  tenantId: string;
+  reconciliationId: string;
+  financeAccountId: string;
+  financeAccountName: string;
+}): Promise<void> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+  const batch = await getReconciliationBatch(input.tenantId, input.reconciliationId);
+  if (!batch) throw new Error('Conciliação não encontrada.');
+  await db.collection(BATCHES).doc(input.reconciliationId).update({
+    financeAccountId: input.financeAccountId,
+    financeAccountName: input.financeAccountName,
+    updated_at: admin.firestore.FieldValue.serverTimestamp(),
+  });
 }
 
 export async function touchReconciliationImport(input: {
