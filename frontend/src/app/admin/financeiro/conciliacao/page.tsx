@@ -12,18 +12,16 @@ import {
   undoReconciliationLine,
   importReconciliationFile,
   importSicoobStatement,
-  listCashCategoriesViaAdminApi,
   listReconciliationBatches,
-  registerReconciliationCashEntry,
   rejectReconciliationMatchApi,
   rerunReconciliationSuggestions,
-  type CashCategoryOption,
   type ReconciliationBatch,
   type ReconciliationCashSummary,
   type ReconciliationInvoiceSummary,
   type ReconciliationLine,
   type ReconciliationMatch,
 } from '@/lib/finance-admin-api';
+import TransactionFormModal from '@/components/admin/finance/TransactionFormModal';
 import { formatCentsBRL, INVOICE_STATUS_LABEL } from '@/lib/money-utils';
 import { isApiConfiguredForClient, API_NOT_CONFIGURED_MESSAGE } from '@/lib/api-base';
 
@@ -113,7 +111,6 @@ export default function FinanceiroConciliacaoPage() {
   const [invoices, setInvoices] = useState<ReconciliationInvoiceSummary[]>([]);
   const [cashEntries, setCashEntries] = useState<ReconciliationCashSummary[]>([]);
   const [financeTransactions, setFinanceTransactions] = useState<ReconciliationFinanceSummary[]>([]);
-  const [categories, setCategories] = useState<CashCategoryOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
   const [source, setSource] = useState<'ofx' | 'csv'>('ofx');
@@ -138,9 +135,6 @@ export default function FinanceiroConciliacaoPage() {
   const [sameAmountOnly, setSameAmountOnly] = useState(true);
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
   const [registerLineId, setRegisterLineId] = useState<string | null>(null);
-  const [registerCategory, setRegisterCategory] = useState('');
-  const [registerDescription, setRegisterDescription] = useState('');
-  const [registerMethod, setRegisterMethod] = useState<'pix' | 'cartao' | 'dinheiro'>('pix');
   const [ignoreLineId, setIgnoreLineId] = useState<string | null>(null);
   const [ignoreReason, setIgnoreReason] = useState('');
 
@@ -165,10 +159,9 @@ export default function FinanceiroConciliacaoPage() {
   const loadDetail = useCallback(async (id: string) => {
     setError(null);
     try {
-      const [detail, options, categoryList] = await Promise.all([
+      const [detail, options] = await Promise.all([
         getReconciliationDetail(id),
         getReconciliationLinkOptions(id),
-        listCashCategoriesViaAdminApi().catch(() => [] as CashCategoryOption[]),
       ]);
       setSelectedId(id);
       setLines(detail.lines);
@@ -176,7 +169,6 @@ export default function FinanceiroConciliacaoPage() {
       setInvoices(options.invoices);
       setCashEntries(options.cashEntries);
       setFinanceTransactions(options.financeTransactions);
-      setCategories(categoryList);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar detalhe.');
     }
@@ -468,28 +460,19 @@ export default function FinanceiroConciliacaoPage() {
 
   const openRegister = (line: ReconciliationLine) => {
     setRegisterLineId(line.id);
-    setRegisterCategory(categories[0]?.nome ?? '');
-    setRegisterDescription(line.description);
-    setRegisterMethod(guessPaymentMethod(line.description));
   };
 
-  const handleRegister = async () => {
+  const handleRegisterTransaction = async (transactionId: string) => {
     if (!selectedId || !registerLineId) return;
-    if (!registerCategory) {
-      alert('Escolha a categoria do lançamento.');
-      return;
-    }
     setBusyId(registerLineId);
     try {
-      await registerReconciliationCashEntry(selectedId, registerLineId, {
-        categoria: registerCategory,
-        descricao: registerDescription,
-        metodoPagamento: registerMethod,
+      await assignManualReconciliationMatch(selectedId, registerLineId, {
+        financeTransactionId: transactionId,
       });
       setRegisterLineId(null);
       await refreshSelected();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro ao registrar lançamento.');
+      alert(err instanceof Error ? err.message : 'A transação foi salva, mas a linha do extrato não foi conferida.');
     } finally {
       setBusyId(null);
     }
@@ -929,7 +912,7 @@ export default function FinanceiroConciliacaoPage() {
                           onClick={() => openRegister(line)}
                           className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700"
                         >
-                          Registrar lançamento
+                          Registrar transação
                         </button>
                         <button
                           type="button"
@@ -1168,74 +1151,19 @@ export default function FinanceiroConciliacaoPage() {
         </div>
       )}
 
-      {registerLine && (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 p-4 sm:items-center">
-          <div className="w-full max-w-lg rounded-xl bg-white p-4 shadow-xl">
-            <h2 className="text-base font-semibold text-gray-900">Registrar lançamento</h2>
-            <p className="mt-1 text-sm text-gray-600">
-              {formatDateBr(registerLine.transactionDate)} · {formatCentsBRL(registerLine.amountCents)} ·{' '}
-              {isDebitLine(registerLine) ? 'saída' : 'entrada'} no livro-caixa
-            </p>
-            <label className="mt-4 block text-sm">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Descrição</span>
-              <input
-                value={registerDescription}
-                onChange={(e) => setRegisterDescription(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-              />
-            </label>
-            <label className="mt-3 block text-sm">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Categoria</span>
-              <select
-                value={registerCategory}
-                onChange={(e) => setRegisterCategory(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-              >
-                <option value="">Selecione</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.nome}>
-                    {category.nome}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {categories.length === 0 && (
-              <p className="mt-2 text-xs text-amber-800">
-                Cadastre uma categoria no{' '}
-                <Link href="/admin/financeiro/caixa/categorias" className="underline">
-                  livro-caixa
-                </Link>{' '}
-                antes de registrar.
-              </p>
-            )}
-            <label className="mt-3 block text-sm">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Forma de recebimento</span>
-              <select
-                value={registerMethod}
-                onChange={(e) => setRegisterMethod(e.target.value as 'pix' | 'cartao' | 'dinheiro')}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-              >
-                <option value="pix">Pix</option>
-                <option value="cartao">Cartão</option>
-                <option value="dinheiro">Dinheiro</option>
-              </select>
-            </label>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setRegisterLineId(null)} className="px-3 py-2 text-sm text-gray-600">
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={busyId === registerLine.id || !registerCategory}
-                onClick={() => void handleRegister()}
-                className="btn-primary disabled:opacity-50"
-              >
-                Salvar e conferir
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <TransactionFormModal
+        open={Boolean(registerLine)}
+        initial={registerLine ? {
+          type: isDebitLine(registerLine) ? 'expense' : 'income',
+          description: registerLine.description,
+          amountCents: registerLine.amountCents,
+          date: registerLine.transactionDate,
+          paymentMethod: guessPaymentMethod(registerLine.description),
+          settlement: 'settled',
+        } : undefined}
+        onClose={() => setRegisterLineId(null)}
+        onSaved={(transaction) => void handleRegisterTransaction(transaction.id)}
+      />
     </div>
   );
 }

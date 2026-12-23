@@ -26,6 +26,10 @@ function todayInput(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 }
 
+function centsToInput(cents: number): string {
+  return (cents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 function moneyToCents(value: string): number {
   const text = value.trim();
   if (!text) return 0;
@@ -35,14 +39,25 @@ function moneyToCents(value: string): number {
   return Math.round(amount * 100);
 }
 
+export type TransactionFormInitial = {
+  type?: MovementType;
+  description?: string;
+  amountCents?: number;
+  date?: string;
+  paymentMethod?: string;
+  settlement?: Settlement;
+};
+
 export default function TransactionFormModal({
   open,
   onClose,
   onSaved,
+  initial,
 }: {
   open: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (transaction: { id: string }) => void;
+  initial?: TransactionFormInitial;
 }) {
   const [type, setType] = useState<MovementType>('expense');
   const [description, setDescription] = useState('');
@@ -102,8 +117,9 @@ export default function TransactionFormModal({
   useEffect(() => {
     if (!open) return;
     const today = todayInput();
-    setType('expense');
-    setDescription('');
+    const date = initial?.date?.slice(0, 10) || today;
+    setType(initial?.type ?? 'expense');
+    setDescription(initial?.description ?? '');
     setCategoryId('');
     setSubcategoryId('');
     setCostCenterId('');
@@ -111,17 +127,17 @@ export default function TransactionFormModal({
     setDestinationAccountId('');
     setContactId('');
     setContactQuery('');
-    setAmount('');
+    setAmount(initial?.amountCents ? centsToInput(initial.amountCents) : '');
     setDiscount('');
     setSurcharge('');
     setInterest('');
     setFine('');
     setPaidAmount('');
-    setCompetenceDate(today);
-    setDueDate(today);
-    setPaymentDate(today);
-    setPaymentMethod('pix');
-    setSettlement('pending');
+    setCompetenceDate(date);
+    setDueDate(date);
+    setPaymentDate(date);
+    setPaymentMethod(initial?.paymentMethod || 'pix');
+    setSettlement(initial?.settlement ?? 'pending');
     setScheduleKind('single');
     setInstallmentCount('2');
     setRecurrenceFrequency('monthly');
@@ -197,7 +213,7 @@ export default function TransactionFormModal({
       for (const file of files) {
         await uploadFinanceAttachmentApi(transaction.id, file, attachmentKind);
       }
-      onSaved();
+      onSaved(transaction);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao salvar transação.');
@@ -211,7 +227,7 @@ export default function TransactionFormModal({
       <form onSubmit={(event) => void handleSubmit(event)} className="my-4 w-full max-w-3xl rounded-xl bg-white p-4 sm:p-6">
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
-            <h3 className="text-lg font-semibold text-gray-900">Nova transação</h3>
+            <h3 className="text-lg font-semibold text-gray-900">{initial ? 'Registrar transação' : 'Nova transação'}</h3>
             <p className="text-sm text-gray-500">Receita, despesa ou transferência com competência, vencimento e conta.</p>
           </div>
           <button type="button" onClick={onClose} className="text-sm text-gray-500">Fechar</button>
