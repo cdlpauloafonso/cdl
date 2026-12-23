@@ -200,7 +200,13 @@ export async function rejectReconciliationMatchApi(
 export async function assignManualReconciliationMatch(
   reconciliationId: string,
   lineId: string,
-  target: { membershipInvoiceId?: string; membershipInvoiceIds?: string[]; cashEntryId?: string },
+  target: {
+    membershipInvoiceId?: string;
+    membershipInvoiceIds?: string[];
+    cashEntryId?: string;
+    financeTransactionId?: string;
+    differenceReason?: string;
+  },
 ): Promise<void> {
   const res = await financeFetch(
     `/reconciliations/${encodeURIComponent(reconciliationId)}/lines/${encodeURIComponent(lineId)}/match`,
@@ -210,9 +216,22 @@ export async function assignManualReconciliationMatch(
   if (!res.ok) throw new Error(body.error ?? `Erro ao vincular (${res.status}).`);
 }
 
+export type ReconciliationFinanceSummary = {
+  id: string;
+  code: string;
+  description: string;
+  type: 'income' | 'expense' | 'transfer';
+  totalAmountCents: number;
+  paidAmountCents: number;
+  remainingAmountCents: number;
+  dueDate: string | null;
+  displayStatus: string;
+};
+
 export async function getReconciliationLinkOptions(reconciliationId: string): Promise<{
   invoices: ReconciliationInvoiceSummary[];
   cashEntries: ReconciliationCashSummary[];
+  financeTransactions: ReconciliationFinanceSummary[];
 }> {
   const res = await financeFetch(
     `/reconciliations/${encodeURIComponent(reconciliationId)}/link-options`,
@@ -220,10 +239,15 @@ export async function getReconciliationLinkOptions(reconciliationId: string): Pr
   const body = (await res.json().catch(() => ({}))) as {
     invoices?: ReconciliationInvoiceSummary[];
     cashEntries?: ReconciliationCashSummary[];
+    financeTransactions?: ReconciliationFinanceSummary[];
     error?: string;
   };
   if (!res.ok) throw new Error(body.error ?? `Erro ao carregar vínculos (${res.status}).`);
-  return { invoices: body.invoices ?? [], cashEntries: body.cashEntries ?? [] };
+  return {
+    invoices: body.invoices ?? [],
+    cashEntries: body.cashEntries ?? [],
+    financeTransactions: body.financeTransactions ?? [],
+  };
 }
 
 export async function undoReconciliationLine(reconciliationId: string, lineId: string): Promise<void> {
@@ -385,4 +409,247 @@ export async function getCashSummaryViaAdminApi(): Promise<CashSummary> {
   return (
     body.summary ?? { entradasCents: 0, saidasCents: 0, saldoCents: 0, pendentes: 0 }
   );
+}
+
+export type FinanceCategory = { id: string; name: string; parentId: string | null };
+export type FinanceAccount = {
+  id: string;
+  name: string;
+  kind: 'bank' | 'cash' | 'wallet';
+  institution?: string | null;
+  balanceCents?: number;
+};
+
+export type FinanceReport = {
+  competenceIncomeCents: number;
+  competenceExpenseCents: number;
+  competenceResultCents: number;
+  cashInCents: number;
+  cashOutCents: number;
+  cashResultCents: number;
+  overdueCount: number;
+  overdueCents: number;
+  openCount: number;
+  openCents: number;
+  overdue: FinanceTransaction[];
+};
+export type FinanceCostCenter = { id: string; name: string };
+export type FinanceContact = {
+  id: string;
+  kind: 'customer' | 'supplier' | 'employee' | 'payee';
+  name: string;
+  document?: string | null;
+};
+export type FinanceTransaction = {
+  id: string;
+  code: string;
+  type: 'income' | 'expense' | 'transfer';
+  description: string;
+  totalAmountCents: number;
+  paidAmountCents: number;
+  remainingAmountCents: number;
+  competenceDate: string;
+  dueDate: string | null;
+  paymentDate: string | null;
+  status: string;
+  displayStatus: string;
+  scheduleKind: string;
+  installmentCount: number | null;
+  installmentNumber: number | null;
+  parentTransactionId: string | null;
+  notes?: string | null;
+};
+
+export type FinanceTransactionDetail = FinanceTransaction & {
+  payments: Array<{ id: string; amountCents: number; paidAt: string | null; method: string | null; notes: string | null }>;
+  attachments: Array<{ id: string; kind: string; fileName: string; mimeType: string; url: string; createdAt: string }>;
+  history: Array<{ id: string; action: string; userEmail: string | null; detail: string | null; createdAt: string }>;
+  installments: FinanceTransaction[];
+};
+
+export async function listFinanceCategoriesApi(): Promise<FinanceCategory[]> {
+  const body = await readFinanceJson<{ categories?: FinanceCategory[] }>(
+    await financeFetch('/categories'),
+    'Erro ao listar categorias financeiras',
+  );
+  return body.categories ?? [];
+}
+
+export async function createFinanceCategoryApi(input: { name: string; parentId?: string }): Promise<FinanceCategory> {
+  const body = await readFinanceJson<{ category?: FinanceCategory }>(
+    await financeFetch('/categories', { method: 'POST', body: JSON.stringify(input) }),
+    'Erro ao criar categoria',
+  );
+  if (!body.category) throw new Error('Categoria não retornada.');
+  return body.category;
+}
+
+export async function listFinanceAccountsApi(): Promise<FinanceAccount[]> {
+  const body = await readFinanceJson<{ accounts?: FinanceAccount[] }>(
+    await financeFetch('/accounts'),
+    'Erro ao listar contas',
+  );
+  return body.accounts ?? [];
+}
+
+export async function createFinanceAccountApi(input: {
+  name: string;
+  kind: 'bank' | 'cash' | 'wallet';
+  institution?: string;
+  agency?: string;
+  accountNumber?: string;
+}): Promise<FinanceAccount> {
+  const body = await readFinanceJson<{ account?: FinanceAccount }>(
+    await financeFetch('/accounts', { method: 'POST', body: JSON.stringify(input) }),
+    'Erro ao criar conta',
+  );
+  if (!body.account) throw new Error('Conta não retornada.');
+  return body.account;
+}
+
+export async function listFinanceCostCentersApi(): Promise<FinanceCostCenter[]> {
+  const body = await readFinanceJson<{ costCenters?: FinanceCostCenter[] }>(
+    await financeFetch('/cost-centers'),
+    'Erro ao listar centros de custo',
+  );
+  return body.costCenters ?? [];
+}
+
+export async function createFinanceCostCenterApi(name: string): Promise<FinanceCostCenter> {
+  const body = await readFinanceJson<{ costCenter?: FinanceCostCenter }>(
+    await financeFetch('/cost-centers', { method: 'POST', body: JSON.stringify({ name }) }),
+    'Erro ao criar centro de custo',
+  );
+  if (!body.costCenter) throw new Error('Centro de custo não retornado.');
+  return body.costCenter;
+}
+
+export async function listFinanceContactsApi(query = ''): Promise<FinanceContact[]> {
+  const body = await readFinanceJson<{ contacts?: FinanceContact[] }>(
+    await financeFetch(`/contacts?q=${encodeURIComponent(query)}`),
+    'Erro ao listar contatos',
+  );
+  return body.contacts ?? [];
+}
+
+export async function createFinanceContactApi(input: {
+  kind: FinanceContact['kind'];
+  name: string;
+  document?: string;
+  phone?: string;
+  email?: string;
+}): Promise<FinanceContact> {
+  const body = await readFinanceJson<{ contact?: FinanceContact }>(
+    await financeFetch('/contacts', { method: 'POST', body: JSON.stringify(input) }),
+    'Erro ao criar contato',
+  );
+  if (!body.contact) throw new Error('Contato não retornado.');
+  return body.contact;
+}
+
+export async function listFinanceTransactionsApi(filters?: {
+  type?: FinanceTransaction['type'];
+  openOnly?: boolean;
+}): Promise<FinanceTransaction[]> {
+  const params = new URLSearchParams();
+  if (filters?.type) params.set('type', filters.type);
+  if (filters?.openOnly) params.set('open', '1');
+  const query = params.toString();
+  const body = await readFinanceJson<{ transactions?: FinanceTransaction[] }>(
+    await financeFetch(`/transactions${query ? `?${query}` : ''}`),
+    'Erro ao listar transações',
+  );
+  return body.transactions ?? [];
+}
+
+export async function getFinanceReportApi(from = '', to = ''): Promise<FinanceReport> {
+  const params = new URLSearchParams();
+  if (from) params.set('from', from);
+  if (to) params.set('to', to);
+  const query = params.toString();
+  const body = await readFinanceJson<{ report?: FinanceReport }>(
+    await financeFetch(`/reports${query ? `?${query}` : ''}`),
+    'Erro ao carregar relatório',
+  );
+  if (!body.report) throw new Error('Relatório não retornado.');
+  return body.report;
+}
+
+export async function migrateLegacyCashApi(): Promise<{ created: number; skipped: number; failed: number; total: number }> {
+  return readFinanceJson(
+    await financeFetch('/migrate-legacy', { method: 'POST', body: '{}' }),
+    'Erro ao migrar o livro caixa',
+  );
+}
+
+export async function createFinanceTransactionApi(input: Record<string, unknown>): Promise<FinanceTransaction> {
+  const body = await readFinanceJson<{ transaction?: FinanceTransaction }>(
+    await financeFetch('/transactions', { method: 'POST', body: JSON.stringify(input) }),
+    'Erro ao cadastrar transação',
+  );
+  if (!body.transaction) throw new Error('Transação não retornada.');
+  return body.transaction;
+}
+
+export async function getFinanceTransactionApi(id: string): Promise<FinanceTransactionDetail> {
+  const body = await readFinanceJson<{ transaction?: FinanceTransactionDetail }>(
+    await financeFetch(`/transactions/${encodeURIComponent(id)}`),
+    'Erro ao carregar transação',
+  );
+  if (!body.transaction) throw new Error('Transação não retornada.');
+  return body.transaction;
+}
+
+export async function registerFinancePaymentApi(
+  id: string,
+  input: { amountCents: number; paidAt: string; method?: string; notes?: string },
+): Promise<FinanceTransaction> {
+  const body = await readFinanceJson<{ transaction?: FinanceTransaction }>(
+    await financeFetch(`/transactions/${encodeURIComponent(id)}/payments`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+    'Erro ao registrar baixa',
+  );
+  if (!body.transaction) throw new Error('Transação não retornada.');
+  return body.transaction;
+}
+
+export async function reverseFinanceTransactionApi(id: string, reason: string): Promise<FinanceTransaction> {
+  const body = await readFinanceJson<{ transaction?: FinanceTransaction }>(
+    await financeFetch(`/transactions/${encodeURIComponent(id)}/reverse`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+    'Erro ao estornar transação',
+  );
+  if (!body.transaction) throw new Error('Transação não retornada.');
+  return body.transaction;
+}
+
+export async function cancelFinanceTransactionApi(id: string, reason: string): Promise<FinanceTransaction> {
+  const body = await readFinanceJson<{ transaction?: FinanceTransaction }>(
+    await financeFetch(`/transactions/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+    'Erro ao cancelar transação',
+  );
+  if (!body.transaction) throw new Error('Transação não retornada.');
+  return body.transaction;
+}
+
+export async function uploadFinanceAttachmentApi(transactionId: string, file: File, kind: string): Promise<void> {
+  const user = await waitForFirebaseAuthUser();
+  if (!user) throw new Error('Sessão administrativa expirada. Faça login novamente.');
+  const token = await user.getIdToken();
+  const form = new FormData();
+  form.set('file', file);
+  form.set('kind', kind);
+  const res = await fetch(`${API_BASE}${FINANCE_PREFIX}/transactions/${encodeURIComponent(transactionId)}/attachments`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  await readFinanceJson(res, 'Erro ao anexar arquivo');
 }

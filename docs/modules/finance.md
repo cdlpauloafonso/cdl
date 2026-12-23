@@ -2,7 +2,7 @@
 
 Gestão financeira completa da instituição: tesouraria, contas bancárias, extrato, conciliação, contas a pagar/receber e caixa.
 
-**Status:** ⚪ especificação (Etapa 15). Conciliação bancária (ex-Fase E da Etapa 8) será **absorvida** por este módulo.
+**Status:** 🟡 Etapa 15 em andamento. O cadastro novo, contas, pagar/receber, relatórios e vínculo da conciliação estão no código local e ainda não foram publicados. Plano: [../implementation/16-ajuste-cadastro-transacoes.md](../implementation/16-ajuste-cadastro-transacoes.md).
 
 **Relacionamento:** o módulo **Billing** (Etapa 8) continua responsável por **mensalidades de associados** (Contas a Receber — subconjunto). O Financeiro consolida *todos* os fluxos de dinheiro.
 
@@ -88,6 +88,8 @@ Tipos: `packages/core/src/reconciliation/types.ts` · implementação atual: `ba
 | **CashEntry** | `cashEntries` | Lançamento de caixa (evolução de transações livro-caixa) |
 
 Legado: `transacoesLivroCaixa` / categorias no Firestore — migrar com script de backfill.
+
+O lançamento atual (`data`, descrição, categoria, entrada/saída, valor, método, confirmado/pendente) permanece só como legado. O cadastro alvo de transação está em [../implementation/16-ajuste-cadastro-transacoes.md](../implementation/16-ajuste-cadastro-transacoes.md): competência separada do pagamento, valor original separado do valor pago, pessoa, conta financeira, parcelas, anexos e auditoria.
 
 ---
 
@@ -238,4 +240,5 @@ Ver [../integrations/banking-strategy.md](../integrations/banking-strategy.md).
 - [billing.md](./billing.md) — mensalidades (subconjunto AR)
 - [bank-reconciliation.md](./bank-reconciliation.md) — algoritmo de match
 - [../implementation/15-modulo-financeiro.md](../implementation/15-modulo-financeiro.md) — plano de implementação
+- [../implementation/16-ajuste-cadastro-transacoes.md](../implementation/16-ajuste-cadastro-transacoes.md) — ajuste do cadastro de transações
 - [../architecture/modules.md](../architecture/modules.md) — mapa de módulos

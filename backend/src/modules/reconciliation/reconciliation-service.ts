@@ -32,6 +32,12 @@ import { getInvoiceById, listInvoices, markInvoicePaidFromReconciliation, reopen
 import { listAuditLogsForEntity } from '../billing/audit-log.js';
 import { updatePaymentChargeStatus } from '../billing/payment-charge-repository.js';
 import { createCashEntry, deleteCashEntry, listCashEntries } from '../finance/cash-book-repository.js';
+import {
+  clearFinanceTransactionReconciled,
+  getFinanceTransaction,
+  listFinanceTransactions,
+  markFinanceTransactionReconciled,
+} from '../finance/transaction-repository.js';
 import { invoiceIdsPaidByMatch } from './undo-match.js';
 
 export type ImportReconciliationInput = {
@@ -269,8 +275,10 @@ export async function confirmReconciliationMatch(input: {
   if (!batch) throw new Error('Conciliação não encontrada.');
 
   let settledInvoiceIds: string[] = [];
-  if (match.cashEntryId) {
-    // Lançamento do livro-caixa já existe: a linha só precisa ficar conferida.
+  if (match.cashEntryId || match.financeTransactionId) {
+    if (match.financeTransactionId) {
+      await markFinanceTransactionReconciled(input.tenantId, match.financeTransactionId, line.transactionDate);
+    }
   } else {
     const invoiceIds = matchInvoiceIds(match);
     if (invoiceIds.length === 0) throw new Error('Fatura não vinculada ao match.');
@@ -316,7 +324,7 @@ export async function confirmReconciliationMatch(input: {
     confirmedBy: input.userId,
     confirmedAt,
     reason: input.reason,
-    settledInvoiceIds: match.cashEntryId ? undefined : settledInvoiceIds,
+    settledInvoiceIds: match.cashEntryId || match.financeTransactionId ? undefined : settledInvoiceIds,
   });
   await markLineMatched(input.tenantId, match.lineId);
   await refreshBatchCounts(input.tenantId, input.reconciliationId);
@@ -362,6 +370,8 @@ export async function assignManualMatch(input: {
   membershipInvoiceIds?: string[];
   cashEntryId?: string;
   cashEntryCreated?: boolean;
+  financeTransactionId?: string;
+  differenceReason?: string;
   userId: string;
   userEmail?: string;
 }) {
@@ -376,11 +386,13 @@ export async function assignManualMatch(input: {
     membershipInvoiceIds: input.membershipInvoiceIds,
   });
   const cashEntryId = input.cashEntryId?.trim() ?? '';
-  if (invoiceIds.length === 0 && !cashEntryId) {
-    throw new Error('Escolha uma fatura ou um lançamento do livro-caixa.');
+  const financeTransactionId = input.financeTransactionId?.trim() ?? '';
+  const differenceReason = input.differenceReason?.trim() ?? '';
+  if (invoiceIds.length === 0 && !cashEntryId && !financeTransactionId) {
+    throw new Error('Escolha uma fatura, um lançamento do livro-caixa ou uma transação.');
   }
-  if (invoiceIds.length > 0 && cashEntryId) {
-    throw new Error('Vincule a linha a uma fatura ou a um lançamento, não aos dois.');
+  if ([invoiceIds.length > 0, Boolean(cashEntryId), Boolean(financeTransactionId)].filter(Boolean).length > 1) {
+    throw new Error('Vincule a linha a um único destino.');
   }
   if (line.direction === 'debit' && invoiceIds.length > 0) {
     throw new Error('Saída do extrato não baixa mensalidade. Vincule um lançamento do livro-caixa.');
@@ -402,6 +414,26 @@ export async function assignManualMatch(input: {
       invoices.push(invoice);
     }
     assertInvoiceGroupFitsLine(line.amountCents, invoices);
+  }
+
+  if (financeTransactionId) {
+    const transaction = await getFinanceTransaction(input.tenantId, financeTransactionId);
+    if (!transaction) throw new Error('Transação não encontrada.');
+    if (reconciled.financeTransactionIds.has(transaction.id)) {
+      throw new Error('Essa transação já está vinculada a outra linha do extrato.');
+    }
+    const expectedType = line.direction === 'debit' ? 'expense' : 'income';
+    if (transaction.type !== expectedType && transaction.type !== 'transfer') {
+      throw new Error(
+        line.direction === 'debit'
+          ? 'Saída do extrato confere com despesa ou transferência.'
+          : 'Entrada do extrato confere com receita ou transferência.',
+      );
+    }
+    const comparable = [transaction.totalAmountCents, transaction.paidAmountCents, transaction.remainingAmountCents];
+    if (!comparable.includes(line.amountCents) && differenceReason.length < 3) {
+      throw new Error('Informe o motivo da diferença de valor, como juros, multa, desconto ou pagamento parcial.');
+    }
   }
 
   if (cashEntryId) {
@@ -431,6 +463,8 @@ export async function assignManualMatch(input: {
     membershipInvoiceIds: invoiceIds.length > 1 ? invoiceIds : undefined,
     cashEntryId: cashEntryId || undefined,
     cashEntryCreated: input.cashEntryCreated,
+    financeTransactionId: financeTransactionId || undefined,
+    differenceReason: differenceReason || undefined,
     userId: input.userId,
   });
 
@@ -445,7 +479,11 @@ export async function assignManualMatch(input: {
         ? `Vínculo manual com ${invoiceIds.length} faturas`
         : invoiceIds.length === 1
           ? 'Vínculo manual com fatura'
-          : 'Vínculo manual com lançamento do livro-caixa',
+          : financeTransactionId
+            ? differenceReason
+              ? `Vínculo com transação e diferença: ${differenceReason}`
+              : 'Vínculo manual com transação financeira'
+            : 'Vínculo manual com lançamento do livro-caixa',
   });
 }
 
@@ -544,6 +582,10 @@ export async function undoReconciliationLine(input: {
     await deleteCashEntry(input.tenantId, match.cashEntryId);
   }
 
+  if (match.financeTransactionId) {
+    await clearFinanceTransactionReconciled(input.tenantId, match.financeTransactionId);
+  }
+
   await updateMatchStatus(input.tenantId, match.id, {
     status: 'rejected',
     reason: 'Conferência desfeita',
@@ -587,9 +629,10 @@ export async function listLinkOptions(tenantId: string, reconciliationId: string
   const batch = await getReconciliationBatch(tenantId, reconciliationId);
   if (!batch) throw new Error('Conciliação não encontrada.');
 
-  const [invoices, cashEntries, reconciled] = await Promise.all([
+  const [invoices, cashEntries, financeTransactions, reconciled] = await Promise.all([
     listInvoices(tenantId),
     listCashEntries(tenantId),
+    listFinanceTransactions(tenantId).catch(() => []),
     listConfirmedTargets(tenantId),
   ]);
 
@@ -619,6 +662,25 @@ export async function listLinkOptions(tenantId: string, reconciliationId: string
         data: entry.data,
         valor: entry.valor,
         tipo: entry.tipo,
+      })),
+    financeTransactions: financeTransactions
+      .filter(
+        (item) =>
+          item.status !== 'cancelled' &&
+          item.status !== 'reversed' &&
+          item.status !== 'draft' &&
+          !reconciled.financeTransactionIds.has(item.id),
+      )
+      .map((item) => ({
+        id: item.id,
+        code: item.code,
+        description: item.description,
+        type: item.type,
+        totalAmountCents: item.totalAmountCents,
+        paidAmountCents: item.paidAmountCents,
+        remainingAmountCents: item.remainingAmountCents,
+        dueDate: item.dueDate,
+        displayStatus: item.displayStatus,
       })),
   };
 }

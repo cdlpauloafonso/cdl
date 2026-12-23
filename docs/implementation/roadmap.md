@@ -106,13 +106,14 @@ Objetivo: tesouraria, conciliação, AP/AR, caixa e relatórios — unificando L
 |------|--------|--------|
 | **F1** | Menu + rotas `/api/admin/finance` | ✅ |
 | **F2** | Conciliação (migrar ex-Fase E) | ✅ código · ⚠️ deploy |
-| **F3** | Livro Caixa → API | ⚪ |
-| **F4** | Contas bancárias + movimentos | ⚪ |
-| **F5** | Contas a pagar | ⚪ |
-| **F6** | AR unificado | ⚪ |
-| **F7** | Relatórios | ⚪ |
+| **F3** | Livro Caixa → API | 🟡 UI migrada; cadastro novo no código local |
+| **F3b** | Ajuste do cadastro de transações | 🟡 código local · [16-ajuste-cadastro-transacoes.md](./16-ajuste-cadastro-transacoes.md) |
+| **F4** | Contas bancárias + movimentos | 🟡 contas e saldo no código local |
+| **F5** | Contas a pagar | 🟡 despesas em aberto via transações |
+| **F6** | AR unificado | 🟡 receitas avulsas; mensalidades no Billing |
+| **F7** | Relatórios | 🟡 competência, fluxo e vencidos; falta exportação |
 
-Detalhe: [15-modulo-financeiro.md](./15-modulo-financeiro.md) · domínio: [../modules/finance.md](../modules/finance.md)
+Detalhe: [15-modulo-financeiro.md](./15-modulo-financeiro.md) · ajuste do cadastro: [16-ajuste-cadastro-transacoes.md](./16-ajuste-cadastro-transacoes.md) · domínio: [../modules/finance.md](../modules/finance.md)
 
 ---
 

@@ -382,3 +382,235 @@ model SpcConsultation {
   @@index([tenantId, operatorUserId])
   @@unique([tenantId, pixIdempotencyKey])
 }
+
+// ---------------------------------------------------------------------------
+// Financeiro — cadastro de transações (ajuste 16). Livro caixa legado permanece
+// no Firestore até a migração T8.
+// ---------------------------------------------------------------------------
+
+enum FinanceMovementType {
+  income
+  expense
+  transfer
+}
+
+enum FinanceTransactionStatus {
+  draft
+  pending
+  partial
+  paid
+  received
+  cancelled
+  reversed
+  completed
+}
+
+enum FinanceAccountKind {
+  bank
+  cash
+  wallet
+}
+
+enum FinanceContactKind {
+  customer
+  supplier
+  employee
+  payee
+}
+
+enum FinanceScheduleKind {
+  single
+  installment
+  recurring
+}
+
+enum FinanceRecurrenceFrequency {
+  daily
+  weekly
+  biweekly
+  monthly
+  quarterly
+  yearly
+}
+
+enum FinanceAttachmentKind {
+  invoice
+  receipt
+  payment_proof
+  boleto
+  contract
+  other
+}
+
+model FinanceSequence {
+  tenantId String @id
+  nextCode Int    @default(1)
+}
+
+model FinanceCategory {
+  id        String   @id @default(cuid())
+  tenantId  String   @default("cdl-paulo-afonso")
+  name      String
+  parentId  String?
+  parent    FinanceCategory?  @relation("FinanceCategoryTree", fields: [parentId], references: [id])
+  children  FinanceCategory[] @relation("FinanceCategoryTree")
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, parentId])
+  @@index([tenantId, name])
+}
+
+model FinanceAccount {
+  id             String             @id @default(cuid())
+  tenantId       String             @default("cdl-paulo-afonso")
+  name           String
+  kind           FinanceAccountKind
+  institution    String?
+  agency         String?
+  accountNumber  String?
+  active         Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@index([tenantId, kind])
+}
+
+model FinanceCostCenter {
+  id        String   @id @default(cuid())
+  tenantId  String   @default("cdl-paulo-afonso")
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, name])
+}
+
+model FinanceContact {
+  id        String             @id @default(cuid())
+  tenantId  String             @default("cdl-paulo-afonso")
+  kind      FinanceContactKind
+  name      String
+  document  String?
+  phone     String?
+  email     String?
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@index([tenantId, name])
+  @@index([tenantId, document])
+}
+
+model FinanceRecurrenceRule {
+  id             String                      @id @default(cuid())
+  tenantId       String                      @default("cdl-paulo-afonso")
+  frequency      FinanceRecurrenceFrequency
+  intervalCount  Int                         @default(1)
+  startDate      DateTime
+  endDate        DateTime?
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
+  transactions   FinanceTransaction[]
+
+  @@index([tenantId])
+}
+
+model FinanceTransaction {
+  id                     String                    @id @default(cuid())
+  tenantId               String                    @default("cdl-paulo-afonso")
+  code                   String
+  type                   FinanceMovementType
+  description            String
+  categoryId             String?
+  subcategoryId          String?
+  costCenterId           String?
+  originalAmountCents    Int
+  discountCents          Int                       @default(0)
+  surchargeCents         Int                       @default(0)
+  interestCents          Int                       @default(0)
+  fineCents              Int                       @default(0)
+  totalAmountCents       Int
+  paidAmountCents        Int                       @default(0)
+  remainingAmountCents   Int
+  currency               String                    @default("BRL")
+  competenceDate         DateTime
+  issueDate              DateTime?
+  dueDate                DateTime?
+  paymentDate            DateTime?
+  reconciledAt           DateTime?
+  contactId              String?
+  accountId              String?
+  destinationAccountId   String?
+  paymentMethod          String?
+  status                 FinanceTransactionStatus  @default(pending)
+  scheduleKind           FinanceScheduleKind       @default(single)
+  installmentCount       Int?
+  installmentNumber      Int?
+  parentTransactionId    String?
+  recurrenceRuleId       String?
+  notes                  String?                   @db.Text
+  cancelReason           String?                   @db.Text
+  createdBy              String?
+  createdByEmail         String?
+  updatedBy              String?
+  updatedByEmail         String?
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
+  recurrenceRule         FinanceRecurrenceRule?    @relation(fields: [recurrenceRuleId], references: [id])
+  payments               FinanceTransactionPayment[]
+  attachments            FinanceTransactionAttachment[]
+  history                FinanceTransactionHistory[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, competenceDate])
+  @@index([tenantId, dueDate])
+  @@index([tenantId, status])
+  @@index([tenantId, parentTransactionId])
+}
+
+model FinanceTransactionPayment {
+  id             String             @id @default(cuid())
+  tenantId       String             @default("cdl-paulo-afonso")
+  transactionId  String
+  transaction    FinanceTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  amountCents    Int
+  paidAt         DateTime
+  method         String?
+  accountId      String?
+  notes          String?
+  createdBy      String?
+  createdAt      DateTime           @default(now())
+
+  @@index([tenantId, transactionId])
+}
+
+model FinanceTransactionAttachment {
+  id             String                 @id @default(cuid())
+  tenantId       String                 @default("cdl-paulo-afonso")
+  transactionId  String
+  transaction    FinanceTransaction     @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  kind           FinanceAttachmentKind  @default(other)
+  fileName       String
+  mimeType       String
+  url            String
+  createdBy      String?
+  createdAt      DateTime               @default(now())
+
+  @@index([tenantId, transactionId])
+}
+
+model FinanceTransactionHistory {
+  id             String             @id @default(cuid())
+  tenantId       String             @default("cdl-paulo-afonso")
+  transactionId  String
+  transaction    FinanceTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  action         String
+  userId         String?
+  userEmail      String?
+  detail         String?            @db.Text
+  createdAt      DateTime           @default(now())
+
+  @@index([tenantId, transactionId, createdAt])
+}

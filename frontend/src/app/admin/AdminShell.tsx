@@ -47,6 +47,7 @@ const adminNav: AdminNavItem[] = [
       { href: '/admin/billing/inadimplencia', label: 'Inadimplência' },
       { href: '/admin/financeiro/caixa', label: 'Livro caixa' },
       { href: '/admin/financeiro/a-pagar', label: 'Contas a pagar' },
+      { href: '/admin/financeiro/a-receber', label: 'Contas a receber' },
       { href: '/admin/financeiro/contas', label: 'Contas bancárias' },
       { href: '/admin/financeiro/relatorios', label: 'Relatórios' },
     ],

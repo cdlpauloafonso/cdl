@@ -278,6 +278,8 @@ export async function createManualMatch(input: {
   membershipInvoiceIds?: string[];
   cashEntryId?: string;
   cashEntryCreated?: boolean;
+  financeTransactionId?: string;
+  differenceReason?: string;
   paymentChargeId?: string;
   reason?: string;
   userId: string;
@@ -296,6 +298,8 @@ export async function createManualMatch(input: {
     membershipInvoiceIds: input.membershipInvoiceIds,
     cashEntryId: input.cashEntryId,
     cashEntryCreated: input.cashEntryCreated,
+    financeTransactionId: input.financeTransactionId,
+    differenceReason: input.differenceReason,
     paymentChargeId: input.paymentChargeId,
     reason: input.reason,
     confidence: 'manual',
@@ -313,6 +317,7 @@ export async function createManualMatch(input: {
 export async function listConfirmedTargets(tenantId: string): Promise<{
   invoiceIds: Set<string>;
   cashEntryIds: Set<string>;
+  financeTransactionIds: Set<string>;
 }> {
   const db = getAdminFirestore();
   if (!db) throw new Error('Firebase Admin não configurado.');
@@ -320,20 +325,23 @@ export async function listConfirmedTargets(tenantId: string): Promise<{
   const snap = await db.collection(MATCHES).where('tenantId', '==', tenantId).get();
   const invoiceIds = new Set<string>();
   const cashEntryIds = new Set<string>();
+  const financeTransactionIds = new Set<string>();
   for (const doc of snap.docs) {
     const data = doc.data();
     if (data.status !== 'confirmed') continue;
     const invoiceId = String(data.membershipInvoiceId ?? '').trim();
     const grouped = Array.isArray(data.membershipInvoiceIds) ? data.membershipInvoiceIds : [];
     const cashEntryId = String(data.cashEntryId ?? '').trim();
+    const financeTransactionId = String(data.financeTransactionId ?? '').trim();
     if (invoiceId) invoiceIds.add(invoiceId);
     for (const groupedId of grouped) {
       const id = String(groupedId ?? '').trim();
       if (id) invoiceIds.add(id);
     }
     if (cashEntryId) cashEntryIds.add(cashEntryId);
+    if (financeTransactionId) financeTransactionIds.add(financeTransactionId);
   }
-  return { invoiceIds, cashEntryIds };
+  return { invoiceIds, cashEntryIds, financeTransactionIds };
 }
 
 export async function deleteSuggestedMatchesForLine(

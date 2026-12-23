@@ -8,10 +8,44 @@ import {
   deleteCashEntryViaAdminApi,
   listCashCategoriesViaAdminApi,
   listCashEntriesViaAdminApi,
+  listFinanceTransactionsApi,
+  migrateLegacyCashApi,
   updateCashEntryViaAdminApi,
   type CashCategoryOption,
   type CashEntry,
+  type FinanceTransaction,
 } from '@/lib/finance-admin-api';
+import TransactionFormModal from '@/components/admin/finance/TransactionFormModal';
+import TransactionDetailModal from '@/components/admin/finance/TransactionDetailModal';
+
+const FINANCE_STATUS_LABEL: Record<string, string> = {
+  draft: 'Rascunho',
+  pending: 'Pendente',
+  partial: 'Parcial',
+  paid: 'Pago',
+  received: 'Recebido',
+  overdue: 'Vencido',
+  cancelled: 'Cancelado',
+  reversed: 'Estornado',
+  completed: 'Concluída',
+};
+
+const FINANCE_TYPE_LABEL: Record<string, string> = {
+  income: 'Receita',
+  expense: 'Despesa',
+  transfer: 'Transferência',
+};
+
+function formatIsoDate(value: string | null): string {
+  if (!value) return '—';
+  const [year, month, day] = value.slice(0, 10).split('-');
+  if (!year || !month || !day) return value;
+  return `${day}/${month}/${year}`;
+}
+
+function formatCents(cents: number): string {
+  return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
 
 type CategoriaLivroCaixa = CashCategoryOption;
 type TransacaoLivroCaixa = CashEntry;
@@ -60,6 +94,20 @@ export default function LivroCaixaPage() {
   const [exportingCsv, setExportingCsv] = useState(false);
   const [categorias, setCategorias] = useState<CategoriaLivroCaixa[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [financeTransactions, setFinanceTransactions] = useState<FinanceTransaction[]>([]);
+  const [showTransactionModal, setShowTransactionModal] = useState(false);
+  const [selectedFinanceId, setSelectedFinanceId] = useState<string | null>(null);
+  const [migratingLegacy, setMigratingLegacy] = useState(false);
+  const [migrateMessage, setMigrateMessage] = useState<string | null>(null);
+  const legacyReadOnly = financeTransactions.some((item) => item.notes?.startsWith('legacyCashId:'));
+
+  const reloadFinanceTransactions = async () => {
+    try {
+      setFinanceTransactions(await listFinanceTransactionsApi());
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Erro ao carregar transações.');
+    }
+  };
   const [formData, setFormData] = useState({
     data: getTodayInputDate(),
     descricao: '',
@@ -90,6 +138,7 @@ export default function LivroCaixaPage() {
     };
 
     loadData();
+    void reloadFinanceTransactions();
   }, []);
 
   useEffect(() => {
@@ -437,11 +486,7 @@ export default function LivroCaixaPage() {
             {exportingCsv ? 'Exportando CSV...' : 'Exportar CSV'}
           </button>
           <button
-            onClick={() => {
-              setEditingTransacaoId(null);
-              setFormData((prev) => ({ ...prev, data: getTodayInputDate() }));
-              setShowAddModal(true);
-            }}
+            onClick={() => setShowTransactionModal(true)}
             className="btn-primary shrink-0 whitespace-nowrap !px-3 !py-2 text-xs sm:!px-4 sm:!py-2 sm:text-sm"
           >
             Adicionar Transação
@@ -467,11 +512,7 @@ export default function LivroCaixaPage() {
           {exportingCsv ? 'Exportando CSV...' : 'Exportar CSV'}
         </button>
         <button
-          onClick={() => {
-            setEditingTransacaoId(null);
-            setFormData((prev) => ({ ...prev, data: getTodayInputDate() }));
-            setShowAddModal(true);
-          }}
+          onClick={() => setShowTransactionModal(true)}
           className="btn-primary !px-3 !py-2 text-xs"
         >
           Adicionar Transação
@@ -623,6 +664,7 @@ export default function LivroCaixaPage() {
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
         <div className="border-b border-gray-200 px-4 py-3 lg:px-6 lg:py-4">
           <h2 className="text-lg font-semibold text-gray-900">Transações</h2>
+          {legacyReadOnly && <p className="text-xs text-gray-500">Caixa legado em somente leitura depois da migração.</p>}
         </div>
         <div className="space-y-2 p-2.5 md:hidden">
           {transacoesFiltradas.length === 0 ? (
@@ -653,6 +695,7 @@ export default function LivroCaixaPage() {
                     {transacao.status === 'confirmado' ? 'Confirmado' : 'Pendente'}
                   </span>
                 </div>
+                {!legacyReadOnly && (
                 <div className="mt-3 flex items-center gap-1">
                   <button
                     onClick={() => handleEditTransacao(transacao)}
@@ -673,6 +716,7 @@ export default function LivroCaixaPage() {
                     </svg>
                   </button>
                 </div>
+                )}
               </article>
             ))
           )}
@@ -718,6 +762,8 @@ export default function LivroCaixaPage() {
                     </span>
                   </td>
                   <td className="px-6 py-4 text-sm">
+                    {!legacyReadOnly && (
+                    <>
                     <button 
                       onClick={() => handleEditTransacao(transacao)}
                       className="text-cdl-blue hover:text-cdl-blue-dark mr-3 p-1" 
@@ -736,6 +782,8 @@ export default function LivroCaixaPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                       </svg>
                     </button>
+                    </>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -744,7 +792,88 @@ export default function LivroCaixaPage() {
         </div>
       </div>
 
-      {/* Modal de Adicionar Transação */}
+      <section className="mb-6 rounded-xl border border-gray-200 bg-white">
+        <div className="border-b px-4 py-3">
+          <h2 className="font-semibold text-gray-900">Transações financeiras</h2>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-gray-500">Competência, vencimento, pagamento e saldo ficam separados. Vencido aparece quando o prazo passou e ainda há saldo.</p>
+            <button
+              type="button"
+              disabled={migratingLegacy}
+              className="rounded-lg border px-3 py-1.5 text-xs disabled:opacity-50"
+              onClick={() => {
+                setMigratingLegacy(true);
+                setMigrateMessage(null);
+                void migrateLegacyCashApi()
+                  .then((result) => {
+                    setMigrateMessage(`Migração concluída: ${result.created} novos, ${result.skipped} já existentes, ${result.failed} com erro.`);
+                    return reloadFinanceTransactions();
+                  })
+                  .catch((error: unknown) => {
+                    setLoadError(error instanceof Error ? error.message : 'Erro ao migrar o livro caixa.');
+                  })
+                  .finally(() => setMigratingLegacy(false));
+              }}
+            >
+              {migratingLegacy ? 'Migrando…' : 'Migrar caixa legado'}
+            </button>
+          </div>
+          {migrateMessage && <p className="mt-2 text-xs text-green-700">{migrateMessage}</p>}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead className="bg-gray-50 text-left text-xs uppercase text-gray-500">
+              <tr>
+                <th className="px-4 py-2">Código</th>
+                <th className="px-4 py-2">Descrição</th>
+                <th className="px-4 py-2">Tipo</th>
+                <th className="px-4 py-2">Competência</th>
+                <th className="px-4 py-2">Vencimento</th>
+                <th className="px-4 py-2">Pagamento</th>
+                <th className="px-4 py-2">Total</th>
+                <th className="px-4 py-2">Saldo</th>
+                <th className="px-4 py-2">Status</th>
+                <th className="px-4 py-2">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {financeTransactions.length === 0 ? (
+                <tr><td className="px-4 py-4 text-sm text-gray-500" colSpan={10}>Nenhuma transação financeira ainda.</td></tr>
+              ) : financeTransactions.map((item) => (
+                <tr key={item.id} className="border-t text-sm">
+                  <td className="px-4 py-2">{item.code}</td>
+                  <td className="px-4 py-2">{item.description}</td>
+                  <td className="px-4 py-2">{FINANCE_TYPE_LABEL[item.type] ?? item.type}</td>
+                  <td className="px-4 py-2">{formatIsoDate(item.competenceDate)}</td>
+                  <td className="px-4 py-2">{formatIsoDate(item.dueDate)}</td>
+                  <td className="px-4 py-2">{formatIsoDate(item.paymentDate)}</td>
+                  <td className="px-4 py-2">{formatCents(item.totalAmountCents)}</td>
+                  <td className="px-4 py-2">{formatCents(item.remainingAmountCents)}</td>
+                  <td className="px-4 py-2">{FINANCE_STATUS_LABEL[item.displayStatus] ?? item.displayStatus}</td>
+                  <td className="px-4 py-2">
+                    <button type="button" className="text-cdl-blue hover:underline" onClick={() => setSelectedFinanceId(item.id)}>
+                      Abrir
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <TransactionFormModal
+        open={showTransactionModal}
+        onClose={() => setShowTransactionModal(false)}
+        onSaved={() => void reloadFinanceTransactions()}
+      />
+      <TransactionDetailModal
+        transactionId={selectedFinanceId}
+        onClose={() => setSelectedFinanceId(null)}
+        onChanged={() => void reloadFinanceTransactions()}
+      />
+
+      {/* Modal legado: edição dos lançamentos anteriores do livro caixa */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-3 sm:items-center sm:p-4">
           <div className="my-4 w-full max-w-md rounded-lg bg-white p-4 sm:my-0 sm:p-6">

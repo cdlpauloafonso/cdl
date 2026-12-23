@@ -29,19 +29,25 @@ const shortcuts = [
     href: '/admin/financeiro/a-pagar',
     title: 'Contas a pagar',
     description: 'Fornecedores e despesas.',
-    ready: false,
+    ready: true,
+  },
+  {
+    href: '/admin/financeiro/a-receber',
+    title: 'Contas a receber',
+    description: 'Receitas avulsas em aberto. Mensalidades ficam no Billing.',
+    ready: true,
   },
   {
     href: '/admin/financeiro/contas',
     title: 'Contas bancárias',
     description: 'Cadastro de contas e saldos.',
-    ready: false,
+    ready: true,
   },
   {
     href: '/admin/financeiro/relatorios',
     title: 'Relatórios',
     description: 'Fluxo de caixa e aging de recebíveis.',
-    ready: false,
+    ready: true,
   },
 ];
 

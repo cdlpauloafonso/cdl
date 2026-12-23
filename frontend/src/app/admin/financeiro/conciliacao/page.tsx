@@ -7,6 +7,7 @@ import {
   confirmReconciliationMatchApi,
   getReconciliationDetail,
   getReconciliationLinkOptions,
+  type ReconciliationFinanceSummary,
   ignoreReconciliationLine,
   undoReconciliationLine,
   importReconciliationFile,
@@ -47,7 +48,7 @@ type DirectionFilter = 'todas' | 'entradas' | 'saidas';
 function isDebitLine(line: ReconciliationLine): boolean {
   return line.direction === 'debit';
 }
-type LinkTab = 'faturas' | 'lancamentos';
+type LinkTab = 'faturas' | 'lancamentos' | 'transacoes';
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -111,6 +112,7 @@ export default function FinanceiroConciliacaoPage() {
   const [matches, setMatches] = useState<ReconciliationMatch[]>([]);
   const [invoices, setInvoices] = useState<ReconciliationInvoiceSummary[]>([]);
   const [cashEntries, setCashEntries] = useState<ReconciliationCashSummary[]>([]);
+  const [financeTransactions, setFinanceTransactions] = useState<ReconciliationFinanceSummary[]>([]);
   const [categories, setCategories] = useState<CashCategoryOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
@@ -173,6 +175,7 @@ export default function FinanceiroConciliacaoPage() {
       setMatches(detail.matches);
       setInvoices(options.invoices);
       setCashEntries(options.cashEntries);
+      setFinanceTransactions(options.financeTransactions);
       setCategories(categoryList);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar detalhe.');
@@ -237,6 +240,26 @@ export default function FinanceiroConciliacaoPage() {
       return `${entry.descricao} ${entry.categoria} ${entry.data}`.toLowerCase().includes(query);
     });
   }, [cashEntries, linkSearch, sameAmountOnly, linkLine]);
+
+  const filteredFinanceTransactions = useMemo(() => {
+    const query = linkSearch.trim().toLowerCase();
+    return financeTransactions.filter((item) => {
+      if (linkLine) {
+        const debit = isDebitLine(linkLine);
+        if (debit && item.type === 'income') return false;
+        if (!debit && item.type === 'expense') return false;
+      }
+      if (
+        sameAmountOnly &&
+        linkLine &&
+        ![item.totalAmountCents, item.paidAmountCents, item.remainingAmountCents].includes(linkLine.amountCents)
+      ) {
+        return false;
+      }
+      if (!query) return true;
+      return `${item.code} ${item.description}`.toLowerCase().includes(query);
+    });
+  }, [financeTransactions, linkSearch, sameAmountOnly, linkLine]);
 
   const handleImportSicoob = async () => {
     if (sicoobModo === 'dia' && !sicoobDia) {
@@ -415,6 +438,29 @@ export default function FinanceiroConciliacaoPage() {
       await refreshSelected();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Erro ao vincular lançamento.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleLinkFinance = async (item: ReconciliationFinanceSummary) => {
+    if (!selectedId || !linkLineId || !linkLine) return;
+    const sameAmount = [item.totalAmountCents, item.paidAmountCents, item.remainingAmountCents].includes(linkLine.amountCents);
+    let differenceReason = '';
+    if (!sameAmount) {
+      differenceReason = window.prompt('O valor do extrato difere da transação. Informe juros, multa, desconto ou pagamento parcial:')?.trim() ?? '';
+      if (differenceReason.length < 3) return;
+    }
+    setBusyId(linkLineId);
+    try {
+      await assignManualReconciliationMatch(selectedId, linkLineId, {
+        financeTransactionId: item.id,
+        differenceReason: differenceReason || undefined,
+      });
+      setLinkLineId(null);
+      await refreshSelected();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erro ao vincular transação.');
     } finally {
       setBusyId(null);
     }
@@ -929,6 +975,13 @@ export default function FinanceiroConciliacaoPage() {
               >
                 Livro-caixa
               </button>
+              <button
+                type="button"
+                onClick={() => setLinkTab('transacoes')}
+                className={`rounded-full px-3 py-1 text-xs font-medium ${linkTab === 'transacoes' ? 'bg-cdl-blue text-white' : 'bg-gray-100'}`}
+              >
+                Transações
+              </button>
             </div>
             <div className="space-y-3 px-4 py-3">
               <label className="block text-sm">
@@ -992,6 +1045,29 @@ export default function FinanceiroConciliacaoPage() {
                         </li>
                       );
                     })}
+                  </ul>
+                )
+              ) : linkTab === 'transacoes' ? (
+                filteredFinanceTransactions.length === 0 ? (
+                  <p className="p-4 text-sm text-gray-500">Nenhuma transação financeira encontrada. Desmarque o filtro de valor ou cadastre a transação no caixa.</p>
+                ) : (
+                  <ul className="divide-y">
+                    {filteredFinanceTransactions.map((item) => (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          disabled={busyId === linkLine.id}
+                          onClick={() => void handleLinkFinance(item)}
+                          className="w-full px-4 py-3 text-left hover:bg-blue-50 disabled:opacity-50"
+                        >
+                          <div className="font-medium text-gray-900">{item.code} · {item.description}</div>
+                          <div className="mt-1 text-xs text-gray-600">
+                            {item.dueDate ?? 'sem vencimento'} · total {(item.totalAmountCents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                            {' · '}saldo {(item.remainingAmountCents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                          </div>
+                        </button>
+                      </li>
+                    ))}
                   </ul>
                 )
               ) : filteredCashEntries.length === 0 ? (

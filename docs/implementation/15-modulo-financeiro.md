@@ -4,7 +4,9 @@ Plano de implementação do módulo Financeiro unificado (tesouraria, conciliaç
 
 **Especificação de domínio:** [../modules/finance.md](../modules/finance.md)
 
-**Status:** 🟡 F1+F2 concluídos · F3 UI do caixa via API
+**Status:** 🟡 F1+F2 concluídos · F3 UI do caixa via API · F3b cadastro novo no código local, ainda não publicado
+
+**Ajuste do cadastro:** [16-ajuste-cadastro-transacoes.md](./16-ajuste-cadastro-transacoes.md)
 
 ---
 
@@ -26,11 +28,12 @@ Billing (Etapa 8) permanece focado em **mensalidades de associados**; Financeiro
 |------|--------|------------|--------|
 | **F1** | Shell: menu Financeiro, rotas API `/finance`, redirects | Deploy Etapa 8 | ✅ |
 | **F2** | Migrar conciliação (backend + UI → `/admin/financeiro/conciliacao`) | F1 | ✅ |
-| **F3** | Migrar Livro Caixa para API + `/admin/financeiro/caixa` | F1 | 🟡 API pronta |
-| **F4** | Contas bancárias + movimentos | F2 | ⚪ |
-| **F5** | Contas a pagar (AP) | F4 | ⚪ |
-| **F6** | AR unificado (mensalidades + títulos avulsos) | Billing estável | ⚪ |
-| **F7** | Relatórios (fluxo de caixa, aging) | F3–F6 | ⚪ |
+| **F3** | Migrar Livro Caixa para API + `/admin/financeiro/caixa` | F1 | 🟡 UI migrada; cadastro de transação incompleto |
+| **F3b** | Ajuste do cadastro de transações (competência, baixa, parcelas, contas, anexos) | F3, F4 | 🟡 código local; falta publicar e aplicar as tabelas |
+| **F4** | Contas bancárias + movimentos | F2 | 🟡 contas e saldo no código local; extrato ainda sem vínculo de conta |
+| **F5** | Contas a pagar (AP) | F4 | 🟡 despesas em aberto via transações, código local |
+| **F6** | AR unificado (mensalidades + títulos avulsos) | Billing estável | 🟡 receitas avulsas no código local; mensalidades seguem no Billing |
+| **F7** | Relatórios (fluxo de caixa, aging) | F3–F6 | 🟡 relatórios no código local; falta exportação |
 
 ---
 
@@ -41,7 +44,7 @@ Billing (Etapa 8) permanece focado em **mensalidades de associados**; Financeiro
 - [x] Menu `AdminShell`: seção **Financeiro**
 - [x] Página `/admin/financeiro` (dashboard resumo)
 - [x] Placeholders `/admin/financeiro/a-pagar`, `contas`, `relatorios`
-- [x] Redirect `/admin/financeiro/caixa` → livro caixa legado
+- [x] Redirect `/admin/livro-caixa` → `/admin/financeiro/caixa`
 
 ---
 
@@ -67,36 +70,40 @@ Legado: `getTransacoesLivroCaixa()` no cliente Firestore.
 - [ ] Script backfill `tenantId` nos lançamentos legados
 - [x] Página definitiva em `/admin/financeiro/caixa`
 - [x] Redirect `/admin/livro-caixa` → nova rota
+- [ ] Cadastro de transação completo — ver [16-ajuste-cadastro-transacoes.md](./16-ajuste-cadastro-transacoes.md)
+
+O código local já abre o cadastro novo em `/admin/financeiro/caixa`. Produção ainda usa o modal legado até a publicação da API, das tabelas e do frontend.
 
 ---
 
 ## F4 — Tesouraria
 
-- [ ] Entidade `BankAccount`
+- [x] Contas financeiras no PostgreSQL (`FinanceAccount`: banco, caixa e carteira)
 - [ ] Import extrato vinculado à conta (reutiliza parsers OFX/CSV)
-- [ ] UI contas + saldo
+- [x] UI contas + saldo pelas baixas
 
 ---
 
 ## F5 — Contas a pagar
 
-- [ ] `payables`, `payablePayments`
-- [ ] CRUD + baixa auditada
-- [ ] Conciliação: match linha extrato → payable
+- [x] Despesas em aberto em `/admin/financeiro/a-pagar`, usando as transações
+- [x] Cadastro e baixa auditada no formulário da transação
+- [x] Conciliação: match linha extrato → transação, com motivo se o valor diferir
 
 ---
 
 ## F6 — AR unificado
 
-- [ ] Listagem `/admin/financeiro/a-receber` agrega `membershipInvoices` + `receivables`
-- [ ] Link contextual para billing (detalhe mensalidade)
+- [x] Listagem `/admin/financeiro/a-receber` das receitas avulsas em aberto
+- [x] Link para mensalidades no Billing
+- [ ] Agregar `membershipInvoices` na mesma listagem
 
 ---
 
 ## F7 — Relatórios
 
-- [ ] Fluxo de caixa (caixa + movimentos bancários)
-- [ ] Aging recebíveis
+- [x] Resultado por competência e fluxo de caixa por data de pagamento
+- [x] Vencidos e saldo em aberto
 - [ ] Export CSV/PDF
 
 ---
@@ -113,6 +120,7 @@ npm run typecheck
 ## Referências
 
 - [finance.md](../modules/finance.md)
+- [16-ajuste-cadastro-transacoes.md](./16-ajuste-cadastro-transacoes.md) — cadastro completo de transações
 - [08-associados-mensalidades.md](./08-associados-mensalidades.md) — Billing Etapa 8
 - [bank-reconciliation.md](../modules/bank-reconciliation.md)
 - [roadmap.md](./roadmap.md)

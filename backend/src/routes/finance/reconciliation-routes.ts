@@ -230,9 +230,11 @@ export function createReconciliationRouter(): Router {
       ? req.body.membershipInvoiceIds.map((id: unknown) => String(id ?? '').trim()).filter(Boolean)
       : [];
     const cashEntryId = String(req.body?.cashEntryId ?? '').trim();
+    const financeTransactionId = String(req.body?.financeTransactionId ?? '').trim();
+    const differenceReason = String(req.body?.differenceReason ?? '').trim();
 
-    if (!invoiceId && invoiceIds.length === 0 && !cashEntryId) {
-      res.status(400).json({ error: 'Escolha uma fatura ou um lançamento.' });
+    if (!invoiceId && invoiceIds.length === 0 && !cashEntryId && !financeTransactionId) {
+      res.status(400).json({ error: 'Escolha uma fatura, um lançamento ou uma transação.' });
       return;
     }
 
@@ -244,6 +246,8 @@ export function createReconciliationRouter(): Router {
         membershipInvoiceId: invoiceId || undefined,
         membershipInvoiceIds: invoiceIds.length > 0 ? invoiceIds : undefined,
         cashEntryId: cashEntryId || undefined,
+        financeTransactionId: financeTransactionId || undefined,
+        differenceReason: differenceReason || undefined,
         userId: admin.uid,
         userEmail: admin.email,
       });
