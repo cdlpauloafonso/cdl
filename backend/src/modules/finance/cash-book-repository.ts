@@ -106,12 +106,12 @@ export async function updateCashCategory(
   tenantId: string,
   id: string,
   input: { nome: string; descricao?: string },
-): Promise<CashCategoryDoc> {
+): Promise<CashCategoryDoc & { previousNome: string }> {
   const db = getAdminFirestore();
   if (!db) throw new Error('Firebase Admin não configurado.');
   const nome = input.nome.trim();
   if (!nome) throw new Error('nome é obrigatório.');
-  await assertCategoryTenant(tenantId, id);
+  const previous = await assertCategoryTenant(tenantId, id);
   const descricao = input.descricao?.trim() || '';
   await db.collection(CATEGORIES).doc(id).update({
     nome,
@@ -119,14 +119,37 @@ export async function updateCashCategory(
     tenantId,
     updated_at: admin.firestore.FieldValue.serverTimestamp(),
   });
-  return { id, nome, descricao, tenantId };
+  return { id, nome, descricao, tenantId, previousNome: previous.nome };
 }
 
-export async function deleteCashCategory(tenantId: string, id: string): Promise<void> {
+export async function deleteCashCategory(tenantId: string, id: string): Promise<CashCategoryDoc> {
   const db = getAdminFirestore();
   if (!db) throw new Error('Firebase Admin não configurado.');
-  await assertCategoryTenant(tenantId, id);
+  const existing = await assertCategoryTenant(tenantId, id);
   await db.collection(CATEGORIES).doc(id).delete();
+  return existing;
+}
+
+export async function renameCashEntryCategories(
+  tenantId: string,
+  previousNome: string,
+  nextNome: string,
+): Promise<void> {
+  const previous = previousNome.trim();
+  const next = nextNome.trim();
+  if (!previous || !next || previous === next) return;
+  const entries = await listCashEntries(tenantId);
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+  const matches = entries.filter((entry) => entry.categoria === previous);
+  await Promise.all(
+    matches.map((entry) =>
+      db.collection(ENTRIES).doc(entry.id).update({
+        categoria: next,
+        updated_at: admin.firestore.FieldValue.serverTimestamp(),
+      }),
+    ),
+  );
 }
 
 export async function listCashEntries(tenantId: string): Promise<CashEntryDoc[]> {

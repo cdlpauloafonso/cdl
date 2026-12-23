@@ -10,7 +10,11 @@ import type {
 } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { parseDateOnly, toDateOnlyString } from '../billing/prisma-utils.js';
-import { listCashEntries } from './cash-book-repository.js';
+import {
+  createCashCategory,
+  listCashCategories,
+  listCashEntries,
+} from './cash-book-repository.js';
 import {
   addDaysIso,
   addMonthsIso,
@@ -163,34 +167,145 @@ async function writeHistory(
   });
 }
 
-const DEFAULT_CATEGORY_TREE: Array<{ name: string; children: string[] }> = [
-  { name: 'Receitas', children: ['Mensalidades', 'Consultas', 'Eventos', 'Outros'] },
-  { name: 'Despesas', children: ['Aluguel', 'Fornecedores', 'Pessoal', 'Impostos', 'Outros'] },
-];
+export function normalizeFinanceCategoryName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+}
+
+export function selectManagedFinanceCategories<T extends { id: string; name: string; parentId: string | null; active: boolean }>(
+  cashNames: string[],
+  financeCategories: T[],
+): T[] {
+  const managed = new Set(cashNames.map(normalizeFinanceCategoryName).filter(Boolean));
+  const roots = financeCategories.filter(
+    (category) => category.active && !category.parentId && managed.has(normalizeFinanceCategoryName(category.name)),
+  );
+  const rootIds = new Set(roots.map((category) => category.id));
+  const children = financeCategories.filter(
+    (category) => category.active && category.parentId && rootIds.has(category.parentId),
+  );
+  return [...roots, ...children].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+}
 
 export async function ensureFinanceDefaults(tenantId: string) {
-  const [categoryCount, accountCount] = await Promise.all([
-    prisma.financeCategory.count({ where: { tenantId } }),
-    prisma.financeAccount.count({ where: { tenantId } }),
-  ]);
-  if (categoryCount === 0) {
-    for (const root of DEFAULT_CATEGORY_TREE) {
-      const parent = await prisma.financeCategory.create({ data: { tenantId, name: root.name } });
-      for (const child of root.children) {
-        await prisma.financeCategory.create({ data: { tenantId, name: child, parentId: parent.id } });
-      }
-    }
-  }
+  const accountCount = await prisma.financeAccount.count({ where: { tenantId } });
   if (accountCount === 0) {
     await prisma.financeAccount.create({ data: { tenantId, name: 'Caixa', kind: 'cash' } });
   }
 }
 
-export async function listFinanceCategories(tenantId: string) {
-  return prisma.financeCategory.findMany({
-    where: { tenantId, active: true },
-    orderBy: { name: 'asc' },
+async function findFinanceRootByName(tenantId: string, name: string) {
+  const wanted = normalizeFinanceCategoryName(name);
+  const roots = await prisma.financeCategory.findMany({
+    where: { tenantId, parentId: null },
   });
+  return roots.find((category) => normalizeFinanceCategoryName(category.name) === wanted) ?? null;
+}
+
+export async function ensureFinanceCategoryForCashName(tenantId: string, name: string) {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error('Nome da categoria é obrigatório.');
+  const existing = await findFinanceRootByName(tenantId, trimmed);
+  if (existing) {
+    if (existing.active && existing.name === trimmed) return existing;
+    return prisma.financeCategory.update({
+      where: { id: existing.id },
+      data: { active: true, name: trimmed },
+    });
+  }
+  return prisma.financeCategory.create({
+    data: { tenantId, name: trimmed },
+  });
+}
+
+export async function syncManagedFinanceCategories(tenantId: string) {
+  const cashCategories = await listCashCategories(tenantId);
+  for (const cashCategory of cashCategories) {
+    await ensureFinanceCategoryForCashName(tenantId, cashCategory.nome);
+  }
+  const financeCategories = await prisma.financeCategory.findMany({ where: { tenantId } });
+  return selectManagedFinanceCategories(
+    cashCategories.map((category) => category.nome),
+    financeCategories,
+  );
+}
+
+export async function listFinanceCategories(tenantId: string) {
+  return syncManagedFinanceCategories(tenantId);
+}
+
+export async function renameManagedFinanceCategory(tenantId: string, previousNome: string, nextNome: string) {
+  const previous = previousNome.trim();
+  const next = nextNome.trim();
+  if (!next) throw new Error('Nome da categoria é obrigatório.');
+  if (normalizeFinanceCategoryName(previous) === normalizeFinanceCategoryName(next)) {
+    const current = await findFinanceRootByName(tenantId, previous);
+    if (current && current.name !== next) {
+      return prisma.financeCategory.update({ where: { id: current.id }, data: { name: next, active: true } });
+    }
+    return current ?? ensureFinanceCategoryForCashName(tenantId, next);
+  }
+  const conflict = await findFinanceRootByName(tenantId, next);
+  const current = await findFinanceRootByName(tenantId, previous);
+  if (conflict && current && conflict.id !== current.id) {
+    throw new Error('Já existe uma categoria financeira com esse nome.');
+  }
+  if (conflict && !current) {
+    return prisma.financeCategory.update({
+      where: { id: conflict.id },
+      data: { name: next, active: true },
+    });
+  }
+  if (!current) return ensureFinanceCategoryForCashName(tenantId, next);
+  return prisma.financeCategory.update({
+    where: { id: current.id },
+    data: { name: next, active: true },
+  });
+}
+
+export async function deactivateManagedFinanceCategory(tenantId: string, name: string) {
+  const current = await findFinanceRootByName(tenantId, name);
+  if (!current) return;
+  await prisma.financeCategory.updateMany({
+    where: { tenantId, OR: [{ id: current.id }, { parentId: current.id }] },
+    data: { active: false },
+  });
+}
+
+export async function createManagedFinanceCategory(tenantId: string, name: string) {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error('Nome da categoria é obrigatório.');
+  const cashCategories = await listCashCategories(tenantId);
+  const existingCash = cashCategories.find(
+    (category) => normalizeFinanceCategoryName(category.nome) === normalizeFinanceCategoryName(trimmed),
+  );
+  if (!existingCash) {
+    await createCashCategory(tenantId, { nome: trimmed });
+  }
+  return ensureFinanceCategoryForCashName(tenantId, existingCash?.nome ?? trimmed);
+}
+
+async function assertManagedCategory(
+  tenantId: string,
+  categoryId: string,
+  subcategoryId: string | undefined,
+  allowUnmanagedCategory: boolean,
+) {
+  const category = await prisma.financeCategory.findFirst({
+    where: { id: categoryId, tenantId, active: true, parentId: null },
+  });
+  if (!category) throw new Error('Categoria inválida.');
+  if (!allowUnmanagedCategory) {
+    const cashCategories = await listCashCategories(tenantId);
+    const managed = cashCategories.some(
+      (item) => normalizeFinanceCategoryName(item.nome) === normalizeFinanceCategoryName(category.name),
+    );
+    if (!managed) throw new Error('Use uma categoria cadastrada na gestão de categorias.');
+  }
+  if (!subcategoryId) return;
+  const subcategory = await prisma.financeCategory.findFirst({
+    where: { id: subcategoryId, tenantId, active: true, parentId: category.id },
+  });
+  if (!subcategory) throw new Error('Subcategoria inválida.');
 }
 
 export async function createFinanceCategory(
@@ -200,9 +315,16 @@ export async function createFinanceCategory(
   const name = input.name.trim();
   if (!name) throw new Error('Nome da categoria é obrigatório.');
   if (input.parentId) {
-    const parent = await prisma.financeCategory.findFirst({ where: { id: input.parentId, tenantId } });
+    const parent = await prisma.financeCategory.findFirst({ where: { id: input.parentId, tenantId, active: true } });
     if (!parent) throw new Error('Categoria principal não encontrada.');
     if (parent.parentId) throw new Error('Subcategoria não pode ter outra subcategoria.');
+    const cashCategories = await listCashCategories(tenantId);
+    const managed = cashCategories.some(
+      (item) => normalizeFinanceCategoryName(item.nome) === normalizeFinanceCategoryName(parent.name),
+    );
+    if (!managed) throw new Error('A subcategoria precisa pertencer a uma categoria da gestão.');
+  } else {
+    return createManagedFinanceCategory(tenantId, name);
   }
   return prisma.financeCategory.create({
     data: { tenantId, name, parentId: input.parentId || null },
@@ -362,6 +484,7 @@ export async function createFinanceTransaction(
   tenantId: string,
   input: CreateFinanceTransactionInput,
   actor: FinanceActor,
+  options?: { allowUnmanagedCategory?: boolean },
 ): Promise<FinanceTransactionRecord> {
   const description = input.description.trim();
   if (!description) throw new Error('Descrição é obrigatória.');
@@ -369,6 +492,14 @@ export async function createFinanceTransaction(
   if (!input.dueDate) throw new Error('Data de vencimento é obrigatória.');
   if (!input.accountId) throw new Error('Conta financeira é obrigatória.');
   if (input.type !== 'transfer' && !input.categoryId) throw new Error('Categoria é obrigatória.');
+  if (input.type !== 'transfer' && input.categoryId) {
+    await assertManagedCategory(
+      tenantId,
+      input.categoryId,
+      input.subcategoryId,
+      Boolean(options?.allowUnmanagedCategory),
+    );
+  }
   if (input.type === 'transfer') {
     if (!input.destinationAccountId) throw new Error('Conta de destino é obrigatória na transferência.');
     if (input.destinationAccountId === input.accountId) {
@@ -918,6 +1049,7 @@ export async function migrateLegacyCashEntries(tenantId: string, actor: FinanceA
         notes: marker,
       },
       actor,
+      { allowUnmanagedCategory: true },
     );
     created += 1;
     } catch {

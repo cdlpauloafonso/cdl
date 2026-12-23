@@ -76,7 +76,6 @@ export function createFinanceTransactionRouter(): Router {
   router.get('/categories', async (req, res) => {
     try {
       const tenantId = resolveTenantId(req);
-      await ensureFinanceDefaults(tenantId);
       res.json({ categories: await listFinanceCategories(tenantId) });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao listar categorias.' });

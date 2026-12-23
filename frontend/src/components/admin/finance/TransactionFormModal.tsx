@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   createFinanceAccountApi,
   createFinanceCategoryApi,
@@ -264,6 +265,16 @@ export default function TransactionFormModal({
                   <option value="">Selecione</option>
                   {roots.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
+                <span className="mt-1 block text-xs text-gray-500">
+                  Lista da{' '}
+                  <Link href="/admin/financeiro/caixa/categorias" className="text-cdl-blue underline">
+                    gestão de categorias
+                  </Link>
+                  .
+                </span>
+                {roots.length === 0 && (
+                  <span className="mt-1 block text-xs text-amber-800">Cadastre uma categoria antes de salvar a transação.</span>
+                )}
               </label>
               <label className="text-sm">
                 Subcategoria

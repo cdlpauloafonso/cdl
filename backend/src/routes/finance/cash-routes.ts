@@ -9,9 +9,16 @@ import {
   getCashSummary,
   listCashCategories,
   listCashEntries,
+  renameCashEntryCategories,
   updateCashCategory,
   updateCashEntry,
 } from '../../modules/finance/cash-book-repository.js';
+import {
+  deactivateManagedFinanceCategory,
+  ensureFinanceCategoryForCashName,
+  normalizeFinanceCategoryName,
+  renameManagedFinanceCategory,
+} from '../../modules/finance/transaction-repository.js';
 
 function requireDb(res: import('express').Response) {
   const db = getAdminFirestore();
@@ -56,10 +63,18 @@ export function createCashRouter(): Router {
       return;
     }
     try {
+      const existing = (await listCashCategories(tenantId)).find(
+        (category) => normalizeFinanceCategoryName(category.nome) === normalizeFinanceCategoryName(nome),
+      );
+      if (existing) {
+        res.status(400).json({ error: 'Já existe uma categoria com esse nome.' });
+        return;
+      }
       const category = await createCashCategory(tenantId, {
         nome,
         descricao: String(req.body?.descricao ?? '').trim(),
       });
+      await ensureFinanceCategoryForCashName(tenantId, category.nome);
       res.status(201).json({ ok: true, category });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao criar categoria.' });
@@ -76,11 +91,32 @@ export function createCashRouter(): Router {
       return;
     }
     try {
+      const duplicate = (await listCashCategories(tenantId)).find(
+        (category) =>
+          category.id !== categoryId &&
+          normalizeFinanceCategoryName(category.nome) === normalizeFinanceCategoryName(nome),
+      );
+      if (duplicate) {
+        res.status(400).json({ error: 'Já existe uma categoria com esse nome.' });
+        return;
+      }
       const category = await updateCashCategory(tenantId, categoryId, {
         nome,
         descricao: String(req.body?.descricao ?? '').trim(),
       });
-      res.json({ ok: true, category });
+      try {
+        await renameManagedFinanceCategory(tenantId, category.previousNome, category.nome);
+        await renameCashEntryCategories(tenantId, category.previousNome, category.nome);
+      } catch (syncError) {
+        await renameManagedFinanceCategory(tenantId, category.nome, category.previousNome).catch(() => undefined);
+        await renameCashEntryCategories(tenantId, category.nome, category.previousNome).catch(() => undefined);
+        await updateCashCategory(tenantId, categoryId, {
+          nome: category.previousNome,
+          descricao: String(req.body?.descricao ?? '').trim(),
+        });
+        throw syncError;
+      }
+      res.json({ ok: true, category: { id: category.id, nome: category.nome, descricao: category.descricao, tenantId: category.tenantId } });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao atualizar categoria.';
       res.status(msg.includes('não encontrada') ? 404 : 400).json({ error: msg });
@@ -92,7 +128,8 @@ export function createCashRouter(): Router {
     const tenantId = resolveTenantId(req);
     const categoryId = String(req.params.categoryId ?? '').trim();
     try {
-      await deleteCashCategory(tenantId, categoryId);
+      const category = await deleteCashCategory(tenantId, categoryId);
+      await deactivateManagedFinanceCategory(tenantId, category.nome);
       res.json({ ok: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao excluir categoria.';
