@@ -226,6 +226,15 @@ export async function getReconciliationLinkOptions(reconciliationId: string): Pr
   return { invoices: body.invoices ?? [], cashEntries: body.cashEntries ?? [] };
 }
 
+export async function undoReconciliationLine(reconciliationId: string, lineId: string): Promise<void> {
+  const res = await financeFetch(
+    `/reconciliations/${encodeURIComponent(reconciliationId)}/lines/${encodeURIComponent(lineId)}/undo`,
+    { method: 'POST', body: '{}' },
+  );
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao desfazer a conferência (${res.status}).`);
+}
+
 export async function ignoreReconciliationLine(
   reconciliationId: string,
   lineId: string,

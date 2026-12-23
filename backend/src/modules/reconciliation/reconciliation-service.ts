@@ -16,6 +16,7 @@ import {
   listMatchesForReconciliation,
   listReconciliationBatches,
   markLineMatched,
+  markLineUnmatched,
   refreshBatchCounts,
   saveSuggestedMatches,
   touchReconciliationImport,
@@ -27,9 +28,11 @@ import {
   matchInvoiceIds,
   suggestMatchesForReconciliation,
 } from './match-engine.js';
-import { getInvoiceById, listInvoices, markInvoicePaidFromReconciliation } from '../billing/invoice-repository.js';
+import { getInvoiceById, listInvoices, markInvoicePaidFromReconciliation, reopenInvoiceFromReconciliation } from '../billing/invoice-repository.js';
+import { listAuditLogsForEntity } from '../billing/audit-log.js';
 import { updatePaymentChargeStatus } from '../billing/payment-charge-repository.js';
-import { createCashEntry, listCashEntries } from '../finance/cash-book-repository.js';
+import { createCashEntry, deleteCashEntry, listCashEntries } from '../finance/cash-book-repository.js';
+import { invoiceIdsPaidByMatch } from './undo-match.js';
 
 export type ImportReconciliationInput = {
   tenantId: string;
@@ -265,6 +268,7 @@ export async function confirmReconciliationMatch(input: {
   const batch = await getReconciliationBatch(input.tenantId, input.reconciliationId);
   if (!batch) throw new Error('Conciliação não encontrada.');
 
+  let settledInvoiceIds: string[] = [];
   if (match.cashEntryId) {
     // Lançamento do livro-caixa já existe: a linha só precisa ficar conferida.
   } else {
@@ -282,6 +286,7 @@ export async function confirmReconciliationMatch(input: {
     const paidAt = line.transactionDate;
     for (const invoice of invoices) {
       if (invoice.status === 'paid') continue;
+      settledInvoiceIds.push(invoice.id);
       await markInvoicePaidFromReconciliation({
         tenantId: input.tenantId,
         invoiceId: invoice.id,
@@ -311,6 +316,7 @@ export async function confirmReconciliationMatch(input: {
     confirmedBy: input.userId,
     confirmedAt,
     reason: input.reason,
+    settledInvoiceIds: match.cashEntryId ? undefined : settledInvoiceIds,
   });
   await markLineMatched(input.tenantId, match.lineId);
   await refreshBatchCounts(input.tenantId, input.reconciliationId);
@@ -355,6 +361,7 @@ export async function assignManualMatch(input: {
   membershipInvoiceId?: string;
   membershipInvoiceIds?: string[];
   cashEntryId?: string;
+  cashEntryCreated?: boolean;
   userId: string;
   userEmail?: string;
 }) {
@@ -423,6 +430,7 @@ export async function assignManualMatch(input: {
     membershipInvoiceId: invoiceIds[0],
     membershipInvoiceIds: invoiceIds.length > 1 ? invoiceIds : undefined,
     cashEntryId: cashEntryId || undefined,
+    cashEntryCreated: input.cashEntryCreated,
     userId: input.userId,
   });
 
@@ -475,9 +483,74 @@ export async function registerCashEntryFromLine(input: {
     reconciliationId: input.reconciliationId,
     lineId: input.lineId,
     cashEntryId: entry.id,
+    cashEntryCreated: true,
     userId: input.userId,
     userEmail: input.userEmail,
   });
+}
+
+export async function undoReconciliationLine(input: {
+  tenantId: string;
+  reconciliationId: string;
+  lineId: string;
+  userId: string;
+  userEmail?: string;
+}) {
+  const line = await getLineById(input.tenantId, input.lineId);
+  if (!line || line.reconciliationId !== input.reconciliationId) {
+    throw new Error('Linha não encontrada.');
+  }
+  if (!line.matched) throw new Error('Linha ainda não está conferida.');
+
+  const matches = await listMatchesForReconciliation(input.tenantId, input.reconciliationId);
+  const match = matches.find((item) => item.lineId === input.lineId && item.status === 'confirmed');
+  if (!match) throw new Error('Conferência não encontrada.');
+
+  const linkedInvoiceIds = matchInvoiceIds(match);
+  const auditPaidInvoiceIds: string[] = [];
+  if (!match.settledInvoiceIds) {
+    for (const invoiceId of linkedInvoiceIds) {
+      const logs = await listAuditLogsForEntity(input.tenantId, 'membershipInvoice', invoiceId, 30);
+      const paidHere = logs.some(
+        (log) =>
+          log.action === 'billing.invoice.mark_paid' &&
+          String(log.metadata?.matchId ?? '') === match.id,
+      );
+      if (paidHere) auditPaidInvoiceIds.push(invoiceId);
+    }
+  }
+
+  const reopenIds = invoiceIdsPaidByMatch({
+    settledInvoiceIds: match.settledInvoiceIds,
+    linkedInvoiceIds,
+    auditPaidInvoiceIds,
+  });
+  for (const invoiceId of reopenIds) {
+    await reopenInvoiceFromReconciliation({
+      tenantId: input.tenantId,
+      invoiceId,
+      userId: input.userId,
+      userEmail: input.userEmail,
+      reconciliationId: input.reconciliationId,
+      matchId: match.id,
+    });
+  }
+
+  if (match.paymentChargeId && reopenIds.length > 0) {
+    await updatePaymentChargeStatus(input.tenantId, match.paymentChargeId, 'pending');
+  }
+
+  if (match.cashEntryCreated && match.cashEntryId) {
+    await deleteCashEntry(input.tenantId, match.cashEntryId);
+  }
+
+  await updateMatchStatus(input.tenantId, match.id, {
+    status: 'rejected',
+    reason: 'Conferência desfeita',
+  });
+  await markLineUnmatched(input.tenantId, input.lineId);
+  await refreshBatchCounts(input.tenantId, input.reconciliationId);
+  return { reopenedInvoiceIds: reopenIds };
 }
 
 export async function ignoreReconciliationLine(input: {

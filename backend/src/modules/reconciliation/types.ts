@@ -61,6 +61,8 @@ export type FirestoreReconciliationMatchDoc = {
   membershipInvoiceIds?: string[];
   paymentChargeId?: string;
   cashEntryId?: string;
+  cashEntryCreated?: boolean;
+  settledInvoiceIds?: string[];
   confidence: MatchConfidence;
   matchedBy: 'auto' | 'user';
   status: ReconciliationMatchStatus;

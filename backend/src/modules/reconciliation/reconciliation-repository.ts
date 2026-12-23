@@ -277,6 +277,7 @@ export async function createManualMatch(input: {
   membershipInvoiceId?: string;
   membershipInvoiceIds?: string[];
   cashEntryId?: string;
+  cashEntryCreated?: boolean;
   paymentChargeId?: string;
   reason?: string;
   userId: string;
@@ -294,6 +295,7 @@ export async function createManualMatch(input: {
     membershipInvoiceId: input.membershipInvoiceId,
     membershipInvoiceIds: input.membershipInvoiceIds,
     cashEntryId: input.cashEntryId,
+    cashEntryCreated: input.cashEntryCreated,
     paymentChargeId: input.paymentChargeId,
     reason: input.reason,
     confidence: 'manual',
@@ -390,6 +392,16 @@ export async function markLineMatched(tenantId: string, lineId: string): Promise
   if (!line) throw new Error('Linha não encontrada.');
 
   await db.collection(LINES).doc(lineId).update({ matched: true });
+}
+
+export async function markLineUnmatched(tenantId: string, lineId: string): Promise<void> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+
+  const line = await getLineById(tenantId, lineId);
+  if (!line) throw new Error('Linha não encontrada.');
+
+  await db.collection(LINES).doc(lineId).update({ matched: false });
 }
 
 export async function refreshBatchCounts(tenantId: string, reconciliationId: string): Promise<void> {

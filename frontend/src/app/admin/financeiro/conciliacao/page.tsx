@@ -8,6 +8,7 @@ import {
   getReconciliationDetail,
   getReconciliationLinkOptions,
   ignoreReconciliationLine,
+  undoReconciliationLine,
   importReconciliationFile,
   importSicoobStatement,
   listCashCategoriesViaAdminApi,
@@ -472,6 +473,23 @@ export default function FinanceiroConciliacaoPage() {
     }
   };
 
+  const handleUndo = async (line: ReconciliationLine) => {
+    if (!selectedId) return;
+    const ok = confirm(
+      'Desfazer esta conferência? A linha volta para pendente. Fatura baixada por este vínculo volta a ficar em aberto. Fatura que já estava paga continua paga.',
+    );
+    if (!ok) return;
+    setBusyId(line.id);
+    try {
+      await undoReconciliationLine(selectedId, line.id);
+      await refreshSelected();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erro ao desfazer a conferência.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleRerunSuggestions = async () => {
     if (!selectedId) return;
     try {
@@ -815,6 +833,19 @@ export default function FinanceiroConciliacaoPage() {
                           Livro-caixa · {cashEntry.categoria} · {cashEntry.data} ·{' '}
                           {cashEntry.valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                         </div>
+                      </div>
+                    )}
+
+                    {line.matched && (
+                      <div className="mt-3">
+                        <button
+                          type="button"
+                          disabled={busyId === line.id}
+                          onClick={() => void handleUndo(line)}
+                          className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50"
+                        >
+                          Desfazer conferência
+                        </button>
                       </div>
                     )}
 

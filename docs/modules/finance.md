@@ -116,6 +116,7 @@ Prefixo: **`/api/admin/finance`**
 | POST | `/reconciliations/:id/matches/:matchId/confirm` | Confirmar baixa |
 | POST | `/reconciliations/:id/matches/:matchId/reject` | Rejeitar sugestão |
 | POST | `/reconciliations/:id/lines/:lineId/ignore` | Conferir linha sem fatura nem lançamento |
+| POST | `/reconciliations/:id/lines/:lineId/undo` | Desfazer conferência da linha |
 
 ### Contas a receber
 

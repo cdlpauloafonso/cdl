@@ -6,6 +6,7 @@ import {
   confirmReconciliationMatch,
   getReconciliationDetail,
   ignoreReconciliationLine,
+  undoReconciliationLine,
   importParsedReconciliation,
   importReconciliationFile,
   listLinkOptions,
@@ -280,6 +281,32 @@ export function createReconciliationRouter(): Router {
       res.status(201).json({ ok: true, match });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao registrar lançamento.' });
+    }
+  });
+
+  router.post('/:reconciliationId/lines/:lineId/undo', async (req, res) => {
+    if (!requireDb(res)) return;
+    const admin = getAdmin(req);
+    if (!admin?.uid) {
+      res.status(401).json({ error: 'Administrador não identificado.' });
+      return;
+    }
+
+    const tenantId = resolveTenantId(req);
+    const reconciliationId = String(req.params.reconciliationId ?? '').trim();
+    const lineId = String(req.params.lineId ?? '').trim();
+
+    try {
+      const result = await undoReconciliationLine({
+        tenantId,
+        reconciliationId,
+        lineId,
+        userId: admin.uid,
+        userEmail: admin.email,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao desfazer a conferência.' });
     }
   });
 

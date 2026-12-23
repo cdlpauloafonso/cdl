@@ -85,6 +85,7 @@ Nunca baixar automaticamente com confidence `low` sem config tenant explícita.
    - PaymentCharge → confirmed
    - Lançamento do livro-caixa, quando a linha não é mensalidade
    - Conferência sem lançamento, com motivo, quando a linha não deve gerar fatura nem caixa
+   - Desfazer conferência: a linha volta a pendente; só reabre a fatura que esta conferência baixou
    - AuditLog + IntegrationLog
 ```
 

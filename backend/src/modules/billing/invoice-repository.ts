@@ -4,6 +4,7 @@ import { getAdminFirestore } from '../../lib/firebase-admin.js';
 import type { MembershipInvoiceRecord } from './types.js';
 import { listMemberships } from './membership-repository.js';
 import { writeAuditLog } from './audit-log.js';
+import { reopenInvoiceStatus } from '../reconciliation/undo-match.js';
 import { isUniqueConstraintError, parseDateOnly, toDateOnlyString } from './prisma-utils.js';
 
 function toRecord(row: InvoiceRow): MembershipInvoiceRecord {
@@ -398,6 +399,44 @@ export async function markInvoicePaidFromReconciliation(input: {
       reconciliationSource: input.source,
       fileName: input.fileName ?? '',
       bankReference: input.bankReference ?? '',
+    },
+  });
+
+  return toRecord(row);
+}
+
+/** Reabre fatura baixada por engano na conciliação. */
+export async function reopenInvoiceFromReconciliation(input: {
+  tenantId: string;
+  invoiceId: string;
+  userId: string;
+  userEmail?: string;
+  reconciliationId: string;
+  matchId: string;
+}): Promise<MembershipInvoiceRecord> {
+  const invoice = await getInvoiceById(input.tenantId, input.invoiceId);
+  if (!invoice) throw new Error('Fatura não encontrada.');
+  if (invoice.status !== 'paid') return invoice;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const status = reopenInvoiceStatus(invoice.dueDate, today);
+  const row = await prisma.membershipInvoice.update({
+    where: { id: invoice.id },
+    data: { status, paidAt: null },
+  });
+
+  await writeAuditLog({
+    tenantId: input.tenantId,
+    action: 'billing.invoice.reopen',
+    entityType: 'membershipInvoice',
+    entityId: invoice.id,
+    userId: input.userId,
+    userEmail: input.userEmail,
+    metadata: {
+      source: 'reconciliation',
+      reconciliationId: input.reconciliationId,
+      matchId: input.matchId,
+      status,
     },
   });
 
