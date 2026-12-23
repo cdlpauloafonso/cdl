@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   mapSicoobExtratoToStatementLines,
   parseSicoobExtratoPeriod,
+  sicoobImportFileName,
+  sicoobMonthFileName,
   splitSicoobExtratoRange,
 } from './extrato.js';
 
@@ -32,6 +34,18 @@ describe('splitSicoobExtratoRange', () => {
 
   it('rejeita período invertido', () => {
     assert.throws(() => splitSicoobExtratoRange('2026-12-10', '2026-12-01'), /período/i);
+  });
+});
+
+describe('sicoobImportFileName', () => {
+  it('usa o mesmo nome do mês quando o período cobre o mês inteiro', () => {
+    assert.equal(sicoobMonthFileName(12, 2026), 'sicoob-extrato-2026-12');
+    assert.equal(sicoobImportFileName('2026-12-01', '2026-12-31'), 'sicoob-extrato-2026-12');
+  });
+
+  it('mantém o intervalo quando a busca é de um dia ou de parte do mês', () => {
+    assert.equal(sicoobImportFileName('2026-12-15', '2026-12-15'), 'sicoob-extrato-2026-12-15');
+    assert.equal(sicoobImportFileName('2026-12-01', '2026-12-10'), 'sicoob-extrato-2026-12-01-a-2026-12-10');
   });
 });
 

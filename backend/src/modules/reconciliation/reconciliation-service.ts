@@ -1,11 +1,13 @@
 import { parseCsvContent } from './parsers/csv-parser.js';
 import { parseOfxStatement } from './parsers/ofx-parser.js';
-import type { ParsedStatementLine, ReconciliationSource } from './types.js';
+import type { FirestoreBankReconciliationDoc, ParsedStatementLine, ReconciliationSource } from './types.js';
 import {
+  appendReconciliationLines,
   createManualMatch,
   createReconciliationBatch,
   deleteSuggestedMatchesForLine,
   deleteSuggestedMatchesForReconciliation,
+  findLatestBatchByFileName,
   getLineById,
   getMatchById,
   getReconciliationBatch,
@@ -16,8 +18,10 @@ import {
   markLineMatched,
   refreshBatchCounts,
   saveSuggestedMatches,
+  touchReconciliationImport,
   updateMatchStatus,
 } from './reconciliation-repository.js';
+import { normalizeIgnoreReason, planStatementMerge } from './statement-merge.js';
 import {
   assertInvoiceGroupFitsLine,
   matchInvoiceIds,
@@ -48,6 +52,13 @@ async function persistImportedLines(input: {
     throw new Error('Nenhuma linha encontrada no extrato.');
   }
 
+  if (input.source === 'api' && input.fileName) {
+    const existing = await findLatestBatchByFileName(input.tenantId, 'api', input.fileName);
+    if (existing) {
+      return mergeImportedLines(existing, input);
+    }
+  }
+
   const { batch, lines } = await createReconciliationBatch({
     tenantId: input.tenantId,
     source: input.source,
@@ -69,7 +80,48 @@ async function persistImportedLines(input: {
     matches = await saveSuggestedMatches(input.tenantId, batch.id, suggestions);
   }
 
-  return { batch, lines, matches, suggestionCount: suggestions.length };
+  return { batch, lines, matches, suggestionCount: suggestions.length, reused: false, addedCount: input.parsed.length };
+}
+
+async function mergeImportedLines(
+  existing: FirestoreBankReconciliationDoc,
+  input: {
+    tenantId: string;
+    importedBy: string;
+    parsed: ParsedStatementLine[];
+  },
+) {
+  const currentLines = await listLinesForReconciliation(input.tenantId, existing.id);
+  const plan = planStatementMerge(currentLines, input.parsed);
+  if (plan.additions.length > 0) {
+    await appendReconciliationLines({
+      tenantId: input.tenantId,
+      reconciliationId: existing.id,
+      lines: plan.additions,
+    });
+  }
+
+  const lines = await listLinesForReconciliation(input.tenantId, existing.id);
+  await touchReconciliationImport({
+    tenantId: input.tenantId,
+    reconciliationId: existing.id,
+    importedBy: input.importedBy,
+    lineCount: lines.length,
+  });
+
+  const suggested = await rerunSuggestMatches(input.tenantId, existing.id);
+  await refreshBatchCounts(input.tenantId, existing.id);
+  const batch = (await getReconciliationBatch(input.tenantId, existing.id)) ?? existing;
+  const matches = await listMatchesForReconciliation(input.tenantId, existing.id);
+
+  return {
+    batch,
+    lines,
+    matches,
+    suggestionCount: suggested.suggestionCount,
+    reused: true,
+    addedCount: plan.additions.length,
+  };
 }
 
 export async function importReconciliationFile(input: ImportReconciliationInput) {
@@ -426,6 +478,36 @@ export async function registerCashEntryFromLine(input: {
     userId: input.userId,
     userEmail: input.userEmail,
   });
+}
+
+export async function ignoreReconciliationLine(input: {
+  tenantId: string;
+  reconciliationId: string;
+  lineId: string;
+  reason: string;
+  userId: string;
+}) {
+  const line = await getLineById(input.tenantId, input.lineId);
+  if (!line || line.reconciliationId !== input.reconciliationId) {
+    throw new Error('Linha não encontrada.');
+  }
+  if (line.matched) throw new Error('Linha já conciliada.');
+
+  const reason = normalizeIgnoreReason(input.reason);
+  await deleteSuggestedMatchesForLine(input.tenantId, input.reconciliationId, input.lineId);
+
+  const match = await createManualMatch({
+    tenantId: input.tenantId,
+    reconciliationId: input.reconciliationId,
+    lineId: input.lineId,
+    reason,
+    userId: input.userId,
+    status: 'confirmed',
+  });
+
+  await markLineMatched(input.tenantId, input.lineId);
+  await refreshBatchCounts(input.tenantId, input.reconciliationId);
+  return match;
 }
 
 export async function listLinkOptions(tenantId: string, reconciliationId: string) {

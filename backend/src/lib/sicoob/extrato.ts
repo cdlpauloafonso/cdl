@@ -87,6 +87,20 @@ export function sicoobExtratoFileName(slices: SicoobExtratoSlice[]): string {
   return start === end ? `sicoob-extrato-${start}` : `sicoob-extrato-${start}-a-${end}`;
 }
 
+export function sicoobMonthFileName(mes: number, ano: number): string {
+  return `sicoob-extrato-${ano}-${String(mes).padStart(2, '0')}`;
+}
+
+/** Mês inteiro usa o mesmo nome da busca mensal, para a nova consulta atualizar a importação. */
+export function sicoobImportFileName(dataInicio: string, dataFim: string): string {
+  const slices = splitSicoobExtratoRange(dataInicio, dataFim);
+  const only = slices.length === 1 ? slices[0] : undefined;
+  if (only && only.diaInicial === 1 && only.diaFinal === daysInMonth(only.mes, only.ano)) {
+    return sicoobMonthFileName(only.mes, only.ano);
+  }
+  return sicoobExtratoFileName(slices);
+}
+
 function daysInMonth(mes: number, ano: number): number {
   return new Date(Date.UTC(ano, mes, 0)).getUTCDate();
 }
@@ -279,5 +293,5 @@ export async function fetchSicoobExtratoRange(
       ...extrato.lines.filter((line) => line.transactionDate >= start && line.transactionDate <= end),
     );
   }
-  return { lines, fileName: sicoobExtratoFileName(slices) };
+  return { lines, fileName: sicoobImportFileName(start, end) };
 }

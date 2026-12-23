@@ -65,6 +65,8 @@ A consulta do extrato Sicoob aceita mês, um dia ou um período. Período que at
 
 O Sicoob informa o valor sempre positivo. A importação lê o tipo do lançamento (`CREDITO` ou `DEBITO`) e grava a linha como entrada ou saída. Sugestão de fatura vale só para entrada. Saída se confere com o livro-caixa.
 
+Uma nova busca do mesmo período Sicoob atualiza a importação existente: as linhas já conferidas permanecem e só entram os lançamentos novos. Tarifa, transferência ou estorno que não devem ir para o livro-caixa podem ser conferidos sem lançamento, com o motivo registrado.
+
 Fatura já paga pode ser vinculada só para conferir o extrato. A baixa não é repetida.
 
 Nunca baixar automaticamente com confidence `low` sem config tenant explícita.
@@ -82,6 +84,7 @@ Nunca baixar automaticamente com confidence `low` sem config tenant explícita.
    - Cada MembershipInvoice em aberto do vínculo → paid (fatura já paga só fica conferida). Um Pix pode quitar várias faturas do mesmo associado.
    - PaymentCharge → confirmed
    - Lançamento do livro-caixa, quando a linha não é mensalidade
+   - Conferência sem lançamento, com motivo, quando a linha não deve gerar fatura nem caixa
    - AuditLog + IntegrationLog
 ```
 

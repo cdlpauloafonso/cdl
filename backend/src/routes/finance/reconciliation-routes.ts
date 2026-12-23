@@ -5,6 +5,7 @@ import {
   assignManualMatch,
   confirmReconciliationMatch,
   getReconciliationDetail,
+  ignoreReconciliationLine,
   importParsedReconciliation,
   importReconciliationFile,
   listLinkOptions,
@@ -19,6 +20,7 @@ import {
   fetchSicoobExtrato,
   fetchSicoobExtratoRange,
   parseSicoobExtratoPeriod,
+  sicoobMonthFileName,
 } from '../../lib/sicoob/extrato.js';
 import { SicoobApiError } from '../../lib/sicoob/client.js';
 
@@ -135,7 +137,7 @@ export function createReconciliationRouter(): Router {
         parseSicoobExtratoPeriod(mes, ano);
         const extrato = await fetchSicoobExtrato(config, mes, ano);
         lines = extrato.lines;
-        fileName = `sicoob-extrato-${ano}-${String(mes).padStart(2, '0')}`;
+        fileName = sicoobMonthFileName(mes, ano);
       }
 
       const result = await importParsedReconciliation({
@@ -146,7 +148,7 @@ export function createReconciliationRouter(): Router {
         importedBy: admin.uid,
         lines,
       });
-      res.status(201).json({ ok: true, ...result });
+      res.status(result.reused ? 200 : 201).json({ ok: true, ...result });
     } catch (err) {
       const msg =
         err instanceof SicoobApiError
@@ -278,6 +280,32 @@ export function createReconciliationRouter(): Router {
       res.status(201).json({ ok: true, match });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao registrar lançamento.' });
+    }
+  });
+
+  router.post('/:reconciliationId/lines/:lineId/ignore', async (req, res) => {
+    if (!requireDb(res)) return;
+    const admin = getAdmin(req);
+    if (!admin?.uid) {
+      res.status(401).json({ error: 'Administrador não identificado.' });
+      return;
+    }
+
+    const tenantId = resolveTenantId(req);
+    const reconciliationId = String(req.params.reconciliationId ?? '').trim();
+    const lineId = String(req.params.lineId ?? '').trim();
+
+    try {
+      const match = await ignoreReconciliationLine({
+        tenantId,
+        reconciliationId,
+        lineId,
+        reason: String(req.body?.reason ?? ''),
+        userId: admin.uid,
+      });
+      res.status(201).json({ ok: true, match });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao conferir a linha.' });
     }
   });
 

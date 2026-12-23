@@ -53,6 +53,7 @@ export type ReconciliationLine = {
   externalReference?: string;
   direction?: 'credit' | 'debit';
   matched: boolean;
+  ignoreReason?: string;
 };
 
 export type ReconciliationInvoiceSummary = {
@@ -89,6 +90,7 @@ export type ReconciliationMatch = {
   invoice?: ReconciliationInvoiceSummary | null;
   invoices?: ReconciliationInvoiceSummary[];
   cashEntry?: ReconciliationCashSummary | null;
+  reason?: string;
 };
 
 export async function listReconciliationBatches(): Promise<ReconciliationBatch[]> {
@@ -106,7 +108,7 @@ export async function importSicoobStatement(input: {
   ano?: number;
   dataInicio?: string;
   dataFim?: string;
-}): Promise<{ batch: ReconciliationBatch; suggestionCount: number }> {
+}): Promise<{ batch: ReconciliationBatch; suggestionCount: number; reused: boolean; addedCount: number }> {
   const res = await financeFetch('/reconciliations/import-sicoob', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -114,11 +116,18 @@ export async function importSicoobStatement(input: {
   const body = (await res.json().catch(() => ({}))) as {
     batch?: ReconciliationBatch;
     suggestionCount?: number;
+    reused?: boolean;
+    addedCount?: number;
     error?: string;
   };
   if (!res.ok) throw new Error(body.error ?? `Erro ao buscar extrato Sicoob (${res.status}).`);
   if (!body.batch) throw new Error('Resposta inválida do servidor.');
-  return { batch: body.batch, suggestionCount: body.suggestionCount ?? 0 };
+  return {
+    batch: body.batch,
+    suggestionCount: body.suggestionCount ?? 0,
+    reused: body.reused === true,
+    addedCount: body.addedCount ?? body.batch.lineCount,
+  };
 }
 
 export async function importReconciliationFile(input: {
@@ -215,6 +224,19 @@ export async function getReconciliationLinkOptions(reconciliationId: string): Pr
   };
   if (!res.ok) throw new Error(body.error ?? `Erro ao carregar vínculos (${res.status}).`);
   return { invoices: body.invoices ?? [], cashEntries: body.cashEntries ?? [] };
+}
+
+export async function ignoreReconciliationLine(
+  reconciliationId: string,
+  lineId: string,
+  reason: string,
+): Promise<void> {
+  const res = await financeFetch(
+    `/reconciliations/${encodeURIComponent(reconciliationId)}/lines/${encodeURIComponent(lineId)}/ignore`,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+  );
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Erro ao conferir a linha (${res.status}).`);
 }
 
 export async function registerReconciliationCashEntry(

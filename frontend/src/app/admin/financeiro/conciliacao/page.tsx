@@ -7,6 +7,7 @@ import {
   confirmReconciliationMatchApi,
   getReconciliationDetail,
   getReconciliationLinkOptions,
+  ignoreReconciliationLine,
   importReconciliationFile,
   importSicoobStatement,
   listCashCategoriesViaAdminApi,
@@ -137,6 +138,8 @@ export default function FinanceiroConciliacaoPage() {
   const [registerCategory, setRegisterCategory] = useState('');
   const [registerDescription, setRegisterDescription] = useState('');
   const [registerMethod, setRegisterMethod] = useState<'pix' | 'cartao' | 'dinheiro'>('pix');
+  const [ignoreLineId, setIgnoreLineId] = useState<string | null>(null);
+  const [ignoreReason, setIgnoreReason] = useState('');
 
   const loadBatches = useCallback(async () => {
     if (!isApiConfiguredForClient()) {
@@ -204,6 +207,7 @@ export default function FinanceiroConciliacaoPage() {
 
   const linkLine = lines.find((line) => line.id === linkLineId) ?? null;
   const registerLine = lines.find((line) => line.id === registerLineId) ?? null;
+  const ignoreLine = lines.find((line) => line.id === ignoreLineId) ?? null;
 
   const filteredInvoices = useMemo(() => {
     const query = linkSearch.trim().toLowerCase();
@@ -249,7 +253,7 @@ export default function FinanceiroConciliacaoPage() {
     setImportingSicoob(true);
     setError(null);
     try {
-      const { batch, suggestionCount } = await importSicoobStatement(
+      const { batch, suggestionCount, reused, addedCount } = await importSicoobStatement(
         sicoobModo === 'mes'
           ? { mes: sicoobMes, ano: sicoobAno }
           : sicoobModo === 'dia'
@@ -259,7 +263,11 @@ export default function FinanceiroConciliacaoPage() {
       await loadBatches();
       await loadDetail(batch.id);
       setLineFilter('pendentes');
-      alert(`Extrato Sicoob: ${batch.lineCount} linha(s), ${suggestionCount} sugestão(ões).`);
+      alert(
+        reused
+          ? `Extrato atualizado: ${addedCount} linha(s) nova(s), ${batch.lineCount} no total, ${suggestionCount} sugestão(ões).`
+          : `Extrato Sicoob: ${batch.lineCount} linha(s), ${suggestionCount} sugestão(ões).`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao buscar extrato Sicoob.');
     } finally {
@@ -435,6 +443,30 @@ export default function FinanceiroConciliacaoPage() {
       await refreshSelected();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Erro ao registrar lançamento.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openIgnore = (line: ReconciliationLine) => {
+    setIgnoreLineId(line.id);
+    setIgnoreReason('');
+  };
+
+  const handleIgnore = async () => {
+    if (!selectedId || !ignoreLineId) return;
+    if (ignoreReason.trim().length < 3) {
+      alert('Informe o motivo para conferir a linha sem lançamento.');
+      return;
+    }
+    setBusyId(ignoreLineId);
+    try {
+      await ignoreReconciliationLine(selectedId, ignoreLineId, ignoreReason);
+      setIgnoreLineId(null);
+      setIgnoreReason('');
+      await refreshSelected();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Erro ao conferir a linha.');
     } finally {
       setBusyId(null);
     }
@@ -770,6 +802,12 @@ export default function FinanceiroConciliacaoPage() {
                       </div>
                     )}
 
+                    {line.matched && match?.reason && matchedInvoices.length === 0 && !cashEntry && (
+                      <p className="mt-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">
+                        Conferida sem lançamento: {match.reason}
+                      </p>
+                    )}
+
                     {cashEntry && (
                       <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm">
                         <div className="font-medium text-gray-900">{cashEntry.descricao}</div>
@@ -815,6 +853,13 @@ export default function FinanceiroConciliacaoPage() {
                           className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700"
                         >
                           Registrar lançamento
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openIgnore(line)}
+                          className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700"
+                        >
+                          Conferir sem lançamento
                         </button>
                       </div>
                     )}
@@ -966,6 +1011,51 @@ export default function FinanceiroConciliacaoPage() {
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {ignoreLine && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 p-4 sm:items-center">
+          <div className="w-full max-w-lg rounded-xl bg-white p-4 shadow-xl">
+            <h2 className="text-base font-semibold text-gray-900">Conferir sem lançamento</h2>
+            <p className="mt-1 text-sm text-gray-600">
+              {formatDateBr(ignoreLine.transactionDate)} · {isDebitLine(ignoreLine) ? 'Saída' : 'Entrada'} ·{' '}
+              {formatCentsBRL(ignoreLine.amountCents)}
+            </p>
+            <p className="mt-1 text-sm text-gray-800">{ignoreLine.description}</p>
+            <p className="mt-3 text-sm text-gray-600">
+              Use quando a linha não é mensalidade e também não deve entrar no livro-caixa, como tarifa já lançada, transferência ou estorno.
+            </p>
+            <label className="mt-4 block text-sm">
+              <span className="mb-1 block text-xs font-medium text-gray-600">Motivo</span>
+              <input
+                value={ignoreReason}
+                onChange={(e) => setIgnoreReason(e.target.value)}
+                placeholder="Ex.: tarifa bancária"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIgnoreLineId(null);
+                  setIgnoreReason('');
+                }}
+                className="px-3 py-2 text-sm text-gray-600"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={busyId === ignoreLine.id || ignoreReason.trim().length < 3}
+                onClick={() => void handleIgnore()}
+                className="btn-primary disabled:opacity-50"
+              >
+                Conferir linha
+              </button>
             </div>
           </div>
         </div>

@@ -84,6 +84,66 @@ export async function createReconciliationBatch(input: {
   return { batch: { id: batchRef.id, ...batchDoc }, lines: lineDocs };
 }
 
+export async function findLatestBatchByFileName(
+  tenantId: string,
+  source: ReconciliationSource,
+  fileName: string,
+): Promise<FirestoreBankReconciliationDoc | null> {
+  const batches = await listReconciliationBatches(tenantId);
+  return batches.find((batch) => batch.source === source && batch.fileName === fileName) ?? null;
+}
+
+export async function appendReconciliationLines(input: {
+  tenantId: string;
+  reconciliationId: string;
+  lines: ParsedStatementLine[];
+}): Promise<FirestoreReconciliationLineDoc[]> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+  if (input.lines.length === 0) return [];
+
+  const lineDocs: FirestoreReconciliationLineDoc[] = [];
+  const batchWrite = db.batch();
+  for (const line of input.lines) {
+    const lineRef = db.collection(LINES).doc();
+    const lineDoc: Omit<FirestoreReconciliationLineDoc, 'id'> = {
+      tenantId: input.tenantId,
+      reconciliationId: input.reconciliationId,
+      transactionDate: line.transactionDate,
+      amountCents: line.amountCents,
+      description: line.description,
+      bankReference: line.bankReference,
+      externalReference: line.externalReference,
+      direction: line.direction === 'debit' ? 'debit' : 'credit',
+      matched: false,
+      created_at: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    batchWrite.set(lineRef, omitUndefinedFields(lineDoc as Record<string, unknown>));
+    lineDocs.push({ id: lineRef.id, ...lineDoc });
+  }
+  await batchWrite.commit();
+  return lineDocs;
+}
+
+export async function touchReconciliationImport(input: {
+  tenantId: string;
+  reconciliationId: string;
+  importedBy: string;
+  lineCount: number;
+}): Promise<void> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin não configurado.');
+  const batch = await getReconciliationBatch(input.tenantId, input.reconciliationId);
+  if (!batch) throw new Error('Conciliação não encontrada.');
+
+  await db.collection(BATCHES).doc(input.reconciliationId).update({
+    importedBy: input.importedBy,
+    importedAt: new Date().toISOString(),
+    lineCount: input.lineCount,
+    updated_at: admin.firestore.FieldValue.serverTimestamp(),
+  });
+}
+
 export async function listReconciliationBatches(
   tenantId: string,
 ): Promise<FirestoreBankReconciliationDoc[]> {
@@ -218,6 +278,7 @@ export async function createManualMatch(input: {
   membershipInvoiceIds?: string[];
   cashEntryId?: string;
   paymentChargeId?: string;
+  reason?: string;
   userId: string;
   status?: 'suggested' | 'confirmed';
 }): Promise<FirestoreReconciliationMatchDoc> {
@@ -234,6 +295,7 @@ export async function createManualMatch(input: {
     membershipInvoiceIds: input.membershipInvoiceIds,
     cashEntryId: input.cashEntryId,
     paymentChargeId: input.paymentChargeId,
+    reason: input.reason,
     confidence: 'manual',
     matchedBy: 'user',
     status,

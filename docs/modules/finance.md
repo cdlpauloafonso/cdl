@@ -115,6 +115,7 @@ Prefixo: **`/api/admin/finance`**
 | POST | `/reconciliations/:id/lines/:lineId/match` | Vínculo manual |
 | POST | `/reconciliations/:id/matches/:matchId/confirm` | Confirmar baixa |
 | POST | `/reconciliations/:id/matches/:matchId/reject` | Rejeitar sugestão |
+| POST | `/reconciliations/:id/lines/:lineId/ignore` | Conferir linha sem fatura nem lançamento |
 
 ### Contas a receber
 
